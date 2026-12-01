@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import Header from '@/components/Header';
 import PatientInfoForm, { SUB_DISTRICT_OPTIONS } from '@/components/PatientInfoForm';
 import SymptomChecklist from '@/components/SymptomChecklist';
@@ -8,15 +8,11 @@ import ScoreGuide from '@/components/ScoreGuide';
 import ResultModal from '@/components/ResultModal';
 import {
   calculateScreening,
-  clearAllHistory,
-  deleteScreeningResult,
-  getScreeningHistory,
   saveScreeningResult,
   updateSyncStatus,
   type ScreeningResult,
 } from '@/data/screeningData';
 import { getGoogleSheetUrl, sendToGoogleSheet } from '@/utils/googleSheets';
-import { formatThaiDateLong } from '@/utils/dateUtils';
 import {
   generateSecureId,
   isValidIsoDate,
@@ -43,18 +39,7 @@ export default function HomePage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [result, setResult] = useState<ScreeningResult | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
-  const [history, setHistory] = useState<ScreeningResult[]>([]);
-  const [syncingId, setSyncingId] = useState<string | null>(null);
   const [error, setError] = useState('');
-
-  useEffect(() => {
-    setHistory(getScreeningHistory());
-  }, []);
-
-  const refreshHistory = () => {
-    setHistory(getScreeningHistory());
-  };
 
   const handleToggle = (id: string) => {
     setSelectedIds((prev) =>
@@ -110,7 +95,6 @@ export default function HomePage() {
     };
 
     saveScreeningResult(newResult);
-    refreshHistory();
     setResult(newResult);
     setIsModalOpen(true);
 
@@ -118,7 +102,6 @@ export default function HomePage() {
       sendToGoogleSheet(newResult, sheetUrl).then((success) => {
         const finalStatus = success ? 'synced' : 'failed';
         updateSyncStatus(newResult.id, finalStatus);
-        refreshHistory();
         setResult((prev) =>
           prev && prev.id === newResult.id ? { ...prev, syncStatus: finalStatus } : prev
         );
@@ -145,19 +128,6 @@ export default function HomePage() {
     handleReset();
   };
 
-  const handleRetrySync = async (item: ScreeningResult) => {
-    setSyncingId(item.id);
-    const success = await sendToGoogleSheet(item);
-    updateSyncStatus(item.id, success ? 'synced' : 'failed');
-    refreshHistory();
-    setSyncingId(null);
-  };
-
-  const handleDeleteHistory = (id: string) => {
-    deleteScreeningResult(id);
-    refreshHistory();
-  };
-
   const liveLevel =
     selectedIds.length >= 4
       ? { label: 'ส่งพบแพทย์', dot: 'bg-rose-500', pill: 'bg-rose-50 text-rose-700 border-rose-200' }
@@ -168,10 +138,7 @@ export default function HomePage() {
   return (
     <div className="min-h-[100dvh] pb-36">
       <main className="max-w-lg mx-auto px-3.5 sm:px-4 pt-3 sm:pt-5">
-        <Header
-          historyCount={history.length}
-          onOpenHistory={() => setIsHistoryOpen(true)}
-        />
+        <Header />
 
         {error && (
           <div
@@ -257,113 +224,6 @@ export default function HomePage() {
         onClose={() => setIsModalOpen(false)}
         onNewScreening={handleNewScreening}
       />
-
-      {/* Local Screening History Drawer */}
-      {isHistoryOpen && (
-        <div
-          className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center"
-          onClick={() => setIsHistoryOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="ประวัติการคัดกรองในเครื่อง"
-        >
-          <div className="absolute inset-0 bg-slate-900/50 backdrop-blur-sm animate-scale-in" />
-          <div
-            className="relative w-full max-w-lg mx-auto bg-white rounded-t-[28px] sm:rounded-[28px] max-h-[85dvh] flex flex-col overflow-hidden shadow-2xl animate-slide-up"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-5 pt-3 pb-4 border-b border-slate-100 flex items-center justify-between shrink-0">
-              <div>
-                <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto mb-3 sm:hidden" />
-                <h2 className="text-base sm:text-lg font-bold text-slate-900">
-                  ประวัติการคัดกรอง ({history.length})
-                </h2>
-                <p className="text-xs text-slate-500">รายการที่บันทึกไว้ในเครื่องนี้</p>
-              </div>
-              <div className="flex items-center gap-2">
-                {history.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (window.confirm('ต้องการล้างประวัติในเครื่องทั้งหมดหรือไม่?')) {
-                        clearAllHistory();
-                        refreshHistory();
-                      }
-                    }}
-                    className="px-2.5 py-1.5 rounded-xl text-xs font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100"
-                  >
-                    ล้างทั้งหมด
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setIsHistoryOpen(false)}
-                  className="w-8 h-8 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center hover:bg-slate-200"
-                  aria-label="ปิดหน้าต่างประวัติ"
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-
-            <div className="p-4 overflow-y-auto flex-1 space-y-2.5 pb-safe">
-              {history.length === 0 ? (
-                <div className="text-center py-12 text-slate-400 text-sm">
-                  ยังไม่มีประวัติการคัดกรองในเครื่อง
-                </div>
-              ) : (
-                history.map((item) => {
-                  const badge =
-                    item.level === 'red'
-                      ? 'bg-rose-100 text-rose-800'
-                      : item.level === 'yellow'
-                        ? 'bg-amber-100 text-amber-800'
-                        : 'bg-emerald-100 text-emerald-800';
-                  return (
-                    <div
-                      key={item.id}
-                      className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5 flex items-start justify-between gap-3"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap mb-1">
-                          <span className="font-bold text-sm text-slate-900">
-                            {item.firstName} {item.lastName}
-                          </span>
-                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${badge}`}>
-                            {item.score} คะแนน · {item.level === 'red' ? 'ส่งพบแพทย์' : item.level === 'yellow' ? 'เฝ้าระวัง' : 'ปกติ'}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-500">
-                          {formatThaiDateLong(item.assessDate)}
-                          {item.subDistrict ? ` · ${item.subDistrict}` : ''}
-                        </p>
-                        {item.syncStatus === 'failed' && (
-                          <button
-                            type="button"
-                            onClick={() => handleRetrySync(item)}
-                            disabled={syncingId === item.id}
-                            className="mt-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-600 text-white text-[11px] font-semibold"
-                          >
-                            {syncingId === item.id ? 'กำลังส่ง...' : 'ส่งข้อมูลซ้ำ'}
-                          </button>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteHistory(item.id)}
-                        className="text-slate-400 hover:text-rose-600 p-1 text-xs"
-                        aria-label="ลบรายการ"
-                      >
-                        ลบ
-                      </button>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
