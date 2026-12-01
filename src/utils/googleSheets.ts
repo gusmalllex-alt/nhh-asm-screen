@@ -1,46 +1,95 @@
 import { type ScreeningResult, screeningItems } from '@/data/screeningData';
+import {
+  isAllowedGoogleScriptUrl,
+  sanitizeForSpreadsheet,
+  sanitizePhoneNumber,
+  sanitizeTextInput,
+} from '@/utils/security';
 
 const SHEETS_URL_KEY = 'nhh_asm_google_sheet_url';
+const DEFAULT_SHEET_URL =
+  'https://script.google.com/macros/s/AKfycbyb3qPw4ChobrnQgoUI7lSHGGsLp872Mvq9hIDy0IOFqhyb0pHPwwL4kkigWqumuWQC/exec';
+const REQUEST_TIMEOUT_MS = 15000;
 
-export function saveGoogleSheetUrl(url: string): void {
-  if (typeof window === 'undefined') return;
-  localStorage.setItem(SHEETS_URL_KEY, url.trim());
+export function saveGoogleSheetUrl(url: string): boolean {
+  if (typeof window === 'undefined') return false;
+  const trimmed = url.trim();
+  if (!isAllowedGoogleScriptUrl(trimmed)) {
+    return false;
+  }
+  localStorage.setItem(SHEETS_URL_KEY, trimmed);
+  return true;
 }
 
 export function getGoogleSheetUrl(): string {
-  // Hardcoded for simplicity as requested by user
-  return 'https://script.google.com/macros/s/AKfycbyb3qPw4ChobrnQgoUI7lSHGGsLp872Mvq9hIDy0IOFqhyb0pHPwwL4kkigWqumuWQC/exec';
+  if (typeof process !== 'undefined' && process.env.NEXT_PUBLIC_GOOGLE_SHEET_URL) {
+    const envUrl = process.env.NEXT_PUBLIC_GOOGLE_SHEET_URL.trim();
+    if (isAllowedGoogleScriptUrl(envUrl)) return envUrl;
+  }
+  return DEFAULT_SHEET_URL;
 }
 
-export async function sendToGoogleSheet(result: ScreeningResult, urlOverride?: string): Promise<boolean> {
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit = {}
+): Promise<Response> {
+  if (!isAllowedGoogleScriptUrl(url)) {
+    throw new Error('Blocked disallowed endpoint URL');
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: controller.signal,
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function buildSanitizedPayload(result: ScreeningResult, action?: 'update') {
+  const selectedLabels = screeningItems
+    .filter((item) => result.selectedItems.includes(item.id))
+    .map((item) => item.label)
+    .join(', ');
+
+  const cleanPhone = sanitizePhoneNumber(result.phoneNumber);
+
+  return {
+    ...(action ? { action } : {}),
+    id: sanitizeTextInput(result.id, 80),
+    firstName: sanitizeForSpreadsheet(result.firstName, 80),
+    lastName: sanitizeForSpreadsheet(result.lastName, 80),
+    assessDate: sanitizeTextInput(result.assessDate, 20),
+    addressNo: sanitizeForSpreadsheet(result.addressNo || '', 30),
+    addressMoo: sanitizeForSpreadsheet(result.addressMoo || '', 20),
+    subDistrict: sanitizeForSpreadsheet(result.subDistrict || '', 60),
+    phoneNumber: cleanPhone ? `'${cleanPhone}` : '',
+    score: Number.isFinite(result.score) ? Math.max(0, Math.min(20, result.score)) : 0,
+    selectedItems: sanitizeForSpreadsheet(selectedLabels || 'ไม่มีอาการ', 500),
+    levelLabel: sanitizeForSpreadsheet(result.levelLabel, 100),
+    recommendation: sanitizeForSpreadsheet(result.recommendation, 500),
+    createdAt: action
+      ? sanitizeTextInput(result.createdAt, 60)
+      : new Date(result.createdAt).toLocaleString('th-TH'),
+  };
+}
+
+export async function sendToGoogleSheet(
+  result: ScreeningResult,
+  urlOverride?: string
+): Promise<boolean> {
   const url = urlOverride || getGoogleSheetUrl();
-  if (!url) return false;
+  if (!url || !isAllowedGoogleScriptUrl(url)) return false;
 
   try {
-    // Map selected IDs to their labels for readability in the sheet
-    const selectedLabels = screeningItems
-      .filter((item) => result.selectedItems.includes(item.id))
-      .map((item) => item.label)
-      .join(', ');
-
-    const payload = {
-      id: result.id,
-      firstName: result.firstName,
-      lastName: result.lastName,
-      assessDate: result.assessDate,
-      addressNo: result.addressNo || '',
-      addressMoo: result.addressMoo || '',
-      subDistrict: result.subDistrict || '',
-      phoneNumber: result.phoneNumber ? `'${result.phoneNumber}` : '',
-      score: result.score,
-      selectedItems: selectedLabels || 'ไม่มีอาการ',
-      levelLabel: result.levelLabel,
-      recommendation: result.recommendation,
-      createdAt: new Date(result.createdAt).toLocaleString('th-TH'),
-    };
+    const payload = buildSanitizedPayload(result);
 
     // Google Apps Script requires text/plain to bypass CORS preflight checks cleanly
-    const response = await fetch(url, {
+    const response = await fetchWithTimeout(url, {
       method: 'POST',
       mode: 'cors',
       headers: {
@@ -50,86 +99,73 @@ export async function sendToGoogleSheet(result: ScreeningResult, urlOverride?: s
     });
 
     if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
+      throw new Error(`HTTP error: ${response.status}`);
     }
 
     const data = await response.json();
-    return data && data.status === 'success';
+    return Boolean(data && data.status === 'success');
   } catch (error) {
-    console.error('Failed to sync to Google Sheet:', error);
+    console.error('Failed to sync to Google Sheet:', error instanceof Error ? error.message : 'Unknown error');
     return false;
   }
 }
 
 export async function fetchGoogleSheetData() {
   const url = getGoogleSheetUrl();
-  if (!url) return [];
-  
+  if (!url || !isAllowedGoogleScriptUrl(url)) return [];
+
   try {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error('HTTP error');
+    const response = await fetchWithTimeout(url, { method: 'GET', mode: 'cors' });
+    if (!response.ok) throw new Error(`HTTP error: ${response.status}`);
     const data = await response.json();
-    return data.status === 'success' ? data.data : [];
+    if (data && data.status === 'success' && Array.isArray(data.data)) {
+      return data.data;
+    }
+    return [];
   } catch (error) {
-    console.error('Failed to fetch data:', error);
+    console.error('Failed to fetch data:', error instanceof Error ? error.message : 'Unknown error');
     return [];
   }
 }
 
-export async function deleteGoogleSheetData(id: string) {
+export async function deleteGoogleSheetData(id: string): Promise<boolean> {
   const url = getGoogleSheetUrl();
-  if (!url) return false;
-  
+  const cleanId = sanitizeTextInput(id, 80);
+  if (!url || !cleanId || !isAllowedGoogleScriptUrl(url)) return false;
+
   try {
-    const response = await fetch(url, {
+    const response = await fetchWithTimeout(url, {
       method: 'POST',
+      mode: 'cors',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action: 'delete', id }),
+      body: JSON.stringify({ action: 'delete', id: cleanId }),
     });
+    if (!response.ok) return false;
     const data = await response.json();
-    return data.status === 'success';
+    return Boolean(data && data.status === 'success');
   } catch (error) {
-    console.error('Failed to delete data:', error);
+    console.error('Failed to delete data:', error instanceof Error ? error.message : 'Unknown error');
     return false;
   }
 }
 
-export async function updateGoogleSheetData(result: ScreeningResult) {
+export async function updateGoogleSheetData(result: ScreeningResult): Promise<boolean> {
   const url = getGoogleSheetUrl();
-  if (!url) return false;
-  
+  if (!url || !isAllowedGoogleScriptUrl(url)) return false;
+
   try {
-    const selectedLabels = screeningItems
-      .filter((item) => result.selectedItems.includes(item.id))
-      .map((item) => item.label)
-      .join(', ');
-
-    const payload = {
-      action: 'update',
-      id: result.id,
-      firstName: result.firstName,
-      lastName: result.lastName,
-      assessDate: result.assessDate,
-      addressNo: result.addressNo || '',
-      addressMoo: result.addressMoo || '',
-      subDistrict: result.subDistrict || '',
-      phoneNumber: result.phoneNumber ? `'${result.phoneNumber}` : '',
-      score: result.score,
-      selectedItems: selectedLabels || 'ไม่มีอาการ',
-      levelLabel: result.levelLabel,
-      recommendation: result.recommendation,
-      createdAt: result.createdAt,
-    };
-
-    const response = await fetch(url, {
+    const payload = buildSanitizedPayload(result, 'update');
+    const response = await fetchWithTimeout(url, {
       method: 'POST',
+      mode: 'cors',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(payload),
     });
+    if (!response.ok) return false;
     const data = await response.json();
-    return data.status === 'success';
+    return Boolean(data && data.status === 'success');
   } catch (error) {
-    console.error('Failed to update data:', error);
+    console.error('Failed to update data:', error instanceof Error ? error.message : 'Unknown error');
     return false;
   }
 }

@@ -1,3 +1,5 @@
+import { safeJsonParse } from '@/utils/security';
+
 export interface ScreeningItem {
   id: string;
   label: string;
@@ -95,13 +97,18 @@ export interface ScreeningResult {
   syncStatus?: 'synced' | 'failed' | 'pending';
 }
 
+const VALID_ITEM_IDS = new Set(screeningItems.map((item) => item.id));
+
 export function calculateScreening(selectedIds: string[]): {
   score: number;
   level: 'green' | 'yellow' | 'red';
   levelLabel: string;
   recommendation: string;
 } {
-  const score = selectedIds.length;
+  const uniqueValidIds = Array.from(new Set(selectedIds)).filter((id) =>
+    VALID_ITEM_IDS.has(id)
+  );
+  const score = uniqueValidIds.length;
 
   if (score >= 4) {
     return {
@@ -145,12 +152,16 @@ export function saveScreeningResult(result: ScreeningResult): void {
 
 export function getScreeningHistory(): ScreeningResult[] {
   if (typeof window === 'undefined') return [];
-  try {
-    const data = localStorage.getItem(STORAGE_KEY);
-    return data ? JSON.parse(data) : [];
-  } catch {
-    return [];
-  }
+  const parsed = safeJsonParse<unknown>(localStorage.getItem(STORAGE_KEY));
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter(
+    (item): item is ScreeningResult =>
+      Boolean(item) &&
+      typeof item === 'object' &&
+      typeof (item as ScreeningResult).id === 'string' &&
+      typeof (item as ScreeningResult).firstName === 'string' &&
+      typeof (item as ScreeningResult).level === 'string'
+  );
 }
 
 export function deleteScreeningResult(id: string): void {

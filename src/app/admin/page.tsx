@@ -266,7 +266,7 @@ export default function AdminDashboard() {
                   paddingAngle={5}
                   dataKey="value"
                   stroke="none"
-                  label={({ value, percent }) => `${value} (${(percent * 100).toFixed(0)}%)`}
+                  label={({ value, percent }) => `${value} (${((percent ?? 0) * 100).toFixed(0)}%)`}
                   labelLine={true}
                 >
                   {pieData.map((entry, index) => (

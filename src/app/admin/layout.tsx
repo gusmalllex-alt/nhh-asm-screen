@@ -5,6 +5,23 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import Image from 'next/image';
 import logoImg from '../../../logo.png';
+import {
+  clearAdminSession,
+  constantTimeEqual,
+  createAdminSession,
+  getLoginLockoutRemainingMs,
+  isAdminSessionValid,
+  recordFailedLoginAttempt,
+  sanitizeTextInput,
+  sha256Hex,
+} from '@/utils/security';
+
+const EXPECTED_ADMIN_USER = process.env.NEXT_PUBLIC_ADMIN_USER || 'admin';
+// SHA-256 of "nhh-admin-salt:<password>" (override via NEXT_PUBLIC_ADMIN_PASS_HASH in CI/env)
+const EXPECTED_ADMIN_PASS_HASH =
+  process.env.NEXT_PUBLIC_ADMIN_PASS_HASH ||
+  '409f7b5db631c76d3eafb0e10838b44a09a606d9d9b1abfe368fbba4cd12d875';
+const ADMIN_SALT = 'nhh-admin-salt:';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -12,101 +29,153 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [lockoutSec, setLockoutSec] = useState(0);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
 
   useEffect(() => {
-    // Check session storage for login state
-    const auth = sessionStorage.getItem('nhh_admin_auth');
-    if (auth === 'true') {
-      setIsAuthenticated(true);
+    setIsAuthenticated(isAdminSessionValid());
+    const remaining = getLoginLockoutRemainingMs();
+    if (remaining > 0) {
+      setLockoutSec(Math.ceil(remaining / 1000));
     }
     setIsChecking(false);
   }, []);
 
-  const handleLogin = (e: React.FormEvent) => {
+  useEffect(() => {
+    if (lockoutSec <= 0) return;
+    const timer = setInterval(() => {
+      const remaining = getLoginLockoutRemainingMs();
+      if (remaining <= 0) {
+        setLockoutSec(0);
+      } else {
+        setLockoutSec(Math.ceil(remaining / 1000));
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [lockoutSec]);
+
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (username === 'admin' && password === '1234') {
-      sessionStorage.setItem('nhh_admin_auth', 'true');
-      setIsAuthenticated(true);
-      setError('');
-    } else {
-      setError('ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
+    if (getLoginLockoutRemainingMs() > 0) {
+      setError(`บัญชีถูกล็อกชั่วคราว กรุณารอ ${lockoutSec} วินาที`);
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const cleanUser = sanitizeTextInput(username, 40);
+      const passHash = await sha256Hex(`${ADMIN_SALT}${password}`);
+      const userMatch = constantTimeEqual(cleanUser, EXPECTED_ADMIN_USER);
+      const passMatch = constantTimeEqual(passHash, EXPECTED_ADMIN_PASS_HASH);
+
+      if (userMatch && passMatch) {
+        createAdminSession(cleanUser);
+        setIsAuthenticated(true);
+        setPassword('');
+        setError('');
+      } else {
+        const lockResult = recordFailedLoginAttempt();
+        if (lockResult.locked) {
+          const secs = Math.ceil(lockResult.remainingMs / 1000);
+          setLockoutSec(secs);
+          setError(`กรอกรหัสผิดเกินกำหนด ถูกล็อกชั่วคราว ${secs} วินาที`);
+        } else {
+          setError(`ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง (เหลือโอกาสอีก ${lockResult.attemptsLeft} ครั้ง)`);
+        }
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   const handleLogout = () => {
-    sessionStorage.removeItem('nhh_admin_auth');
+    clearAdminSession();
     setIsAuthenticated(false);
     router.push('/admin');
   };
 
   if (isChecking) {
-    return <div className="min-h-screen flex items-center justify-center bg-gray-50"><div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600"></div></div>;
+    return (
+      <div className="min-h-[100dvh] flex items-center justify-center bg-slate-50">
+        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-sky-600" />
+      </div>
+    );
   }
 
   if (!isAuthenticated) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-900 via-indigo-900 to-slate-900 p-4 relative overflow-hidden">
-        {/* Animated Background Elements */}
-        <div className="absolute top-[-10%] left-[-10%] w-96 h-96 bg-blue-500 rounded-full mix-blend-multiply filter blur-3xl opacity-20 animate-blob"></div>
-        <div className="absolute top-[-10%] right-[-10%] w-96 h-96 bg-cyan-500 rounded-full mix-blend-multiply filter blur-3xl opacity-20 animate-blob animation-delay-2000"></div>
-        <div className="absolute bottom-[-20%] left-[20%] w-96 h-96 bg-indigo-500 rounded-full mix-blend-multiply filter blur-3xl opacity-20 animate-blob animation-delay-4000"></div>
+      <div className="min-h-[100dvh] flex items-center justify-center bg-gradient-to-br from-slate-900 via-sky-950 to-slate-900 p-4 relative overflow-hidden">
+        <div className="pointer-events-none absolute -top-20 -left-20 w-80 h-80 bg-sky-500/20 rounded-full blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-20 -right-20 w-80 h-80 bg-teal-500/20 rounded-full blur-3xl" />
 
-        <div className="relative w-full max-w-md">
-          <div className="bg-white/10 backdrop-blur-2xl border border-white/20 p-8 sm:p-10 rounded-[32px] shadow-2xl">
-            <div className="text-center mb-10">
-              <div className="inline-flex items-center justify-center w-20 h-20 rounded-full bg-gradient-to-tr from-blue-500 to-cyan-400 mb-6 shadow-lg shadow-blue-500/30">
-                <svg className="w-10 h-10 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-                </svg>
-              </div>
-              <h1 className="text-2xl font-bold text-white tracking-tight">
-                SOS score 3สี<br />
-                โรงพยาบาลหนองหาน
-              </h1>
+        <div className="relative w-full max-w-md bg-white/10 backdrop-blur-xl border border-white/20 p-6 sm:p-8 rounded-[28px] shadow-2xl">
+          <div className="text-center mb-7">
+            <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-white/15 border border-white/25 mb-4 p-2">
+              <Image src={logoImg} alt="Logo" width={48} height={48} className="rounded-xl object-contain" />
             </div>
-            
-            <form onSubmit={handleLogin} className="space-y-6">
-              <div>
-                <label className="block text-sm font-medium text-blue-200 mb-2">ชื่อผู้ใช้ (Username)</label>
-                <input
-                  type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  className="w-full px-5 py-4 bg-white/5 border border-white/10 rounded-2xl text-white placeholder-white/30 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:bg-white/10 transition-all"
-                  placeholder="admin"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-blue-200 mb-2">รหัสผ่าน (Password)</label>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-5 py-4 bg-white/5 border border-white/10 rounded-2xl text-white placeholder-white/30 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:bg-white/10 transition-all"
-                  placeholder="••••"
-                  required
-                />
-              </div>
-              
-              {error && (
-                <div className="p-4 bg-red-500/20 border border-red-500/50 rounded-xl">
-                  <p className="text-red-200 text-sm font-medium text-center">{error}</p>
-                </div>
-              )}
-              
-              <button type="submit" className="w-full py-4 bg-gradient-to-r from-blue-500 to-cyan-500 hover:from-blue-400 hover:to-cyan-400 text-white rounded-2xl font-bold text-lg shadow-lg shadow-blue-500/25 transition-all transform hover:-translate-y-1">
-                เข้าสู่ระบบ
-              </button>
-            </form>
-            
-            <div className="mt-8 text-center">
-              <Link href="/" className="text-sm text-blue-200/60 hover:text-white transition-colors">
-                &larr; กลับไปหน้าประเมินคัดกรอง
-              </Link>
+            <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+              ระบบผู้ดูแล · SOS Score 3 สี
+            </h1>
+            <p className="text-xs sm:text-sm text-sky-200/80 mt-1">
+              โรงพยาบาลหนองหาน จังหวัดอุดรธานี
+            </p>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div>
+              <label htmlFor="admin-user" className="block text-xs font-semibold text-sky-100 mb-1.5">
+                ชื่อผู้ใช้ (Username)
+              </label>
+              <input
+                id="admin-user"
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                autoComplete="username"
+                maxLength={40}
+                className="w-full min-h-[48px] px-4 py-3 bg-white/10 border border-white/15 rounded-2xl text-white placeholder-white/40 text-base focus:outline-none focus:ring-2 focus:ring-sky-400"
+                placeholder="กรอกชื่อผู้ใช้"
+                required
+              />
             </div>
+            <div>
+              <label htmlFor="admin-pass" className="block text-xs font-semibold text-sky-100 mb-1.5">
+                รหัสผ่าน (Password)
+              </label>
+              <input
+                id="admin-pass"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+                maxLength={64}
+                className="w-full min-h-[48px] px-4 py-3 bg-white/10 border border-white/15 rounded-2xl text-white placeholder-white/40 text-base focus:outline-none focus:ring-2 focus:ring-sky-400"
+                placeholder="••••••••"
+                required
+              />
+            </div>
+
+            {error && (
+              <div role="alert" className="p-3 bg-rose-500/20 border border-rose-400/40 rounded-xl">
+                <p className="text-rose-100 text-xs sm:text-sm font-medium text-center">{error}</p>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={isSubmitting || lockoutSec > 0}
+              className="w-full min-h-[50px] py-3 bg-gradient-to-r from-sky-500 to-teal-500 hover:from-sky-400 hover:to-teal-400 disabled:opacity-50 text-white rounded-2xl font-bold text-base shadow-lg shadow-sky-500/25 transition-all active:scale-[0.98]"
+            >
+              {lockoutSec > 0 ? `รอ ${lockoutSec} วินาที` : isSubmitting ? 'กำลังตรวจสอบ...' : 'เข้าสู่ระบบ'}
+            </button>
+          </form>
+
+          <div className="mt-6 text-center">
+            <Link href="/" className="text-xs sm:text-sm text-sky-200/75 hover:text-white transition-colors">
+              &larr; กลับไปหน้าประเมินคัดกรอง
+            </Link>
           </div>
         </div>
       </div>
@@ -119,72 +188,80 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   ];
 
   return (
-    <div className="min-h-[100dvh] bg-slate-50 flex flex-col md:flex-row font-sans selection:bg-blue-100 selection:text-blue-900">
-      {/* Sidebar for Desktop / Topbar for Mobile */}
-      <aside className="w-full md:w-72 bg-white shadow-xl shadow-blue-900/5 z-10 flex-shrink-0 flex flex-col">
-        <div className="p-8 border-b border-gray-100">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br flex items-center justify-center">
-              <Image src={logoImg} alt="Logo" width={40} height={40} className="drop-shadow-md rounded-full bg-white p-0.5" />
-            </div>
-            <div>
-              <h2 className="text-xl font-bold text-gray-800 tracking-tight">SOS score 3สี</h2>
-              <p className="text-[11px] font-medium text-gray-400 uppercase tracking-wider">โรงพยาบาลหนองหาน</p>
+    <div className="min-h-[100dvh] bg-slate-50 flex flex-col md:flex-row">
+      {/* Sidebar on Desktop / Compact Topbar on Mobile */}
+      <aside className="w-full md:w-64 bg-white border-b md:border-b-0 md:border-r border-slate-200/80 z-20 shrink-0 flex flex-col">
+        <div className="px-4 py-3.5 md:p-6 border-b border-slate-100 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <Image src={logoImg} alt="Logo" width={36} height={36} className="rounded-xl shrink-0" />
+            <div className="min-w-0">
+              <h2 className="text-base md:text-lg font-bold text-slate-900 truncate">SOS Score 3 สี</h2>
+              <p className="text-[11px] font-medium text-slate-400 truncate">โรงพยาบาลหนองหาน</p>
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="md:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 text-rose-600 text-xs font-semibold"
+          >
+            ออก
+          </button>
         </div>
-        
-        <nav className="p-4 space-y-2 flex md:flex-col overflow-x-auto flex-1">
+
+        <nav className="px-3 py-2.5 md:p-4 flex md:flex-col gap-2 overflow-x-auto flex-1">
           {navItems.map((item) => {
             const isActive = pathname === item.path;
             return (
               <Link
                 key={item.path}
                 href={item.path}
-                className={`flex items-center gap-4 px-5 py-3.5 rounded-2xl whitespace-nowrap transition-all duration-200 ${
-                  isActive 
-                    ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20 font-medium' 
-                    : 'text-gray-500 hover:bg-gray-50 hover:text-gray-900 font-medium'
+                className={`flex items-center gap-2.5 px-4 py-2.5 md:py-3 rounded-xl whitespace-nowrap text-sm font-semibold transition-all ${
+                  isActive
+                    ? 'bg-sky-600 text-white shadow-sm shadow-sky-600/25'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
-                <svg className="w-5 h-5 opacity-90" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={isActive ? 2.5 : 2}>
+                <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d={item.icon} />
                 </svg>
                 {item.name}
               </Link>
             );
           })}
-          
-          <div className="md:mt-auto pt-4 md:border-t border-gray-100 hidden md:block"></div>
-          
-          <button
-            onClick={handleLogout}
-            className="flex items-center gap-4 px-5 py-3.5 rounded-2xl text-red-500 hover:bg-red-50 hover:text-red-600 transition-all font-medium w-full text-left"
+
+          <Link
+            href="/"
+            className="flex items-center gap-2.5 px-4 py-2.5 md:py-3 rounded-xl whitespace-nowrap text-sm font-semibold text-slate-600 hover:bg-slate-100"
           >
-            <svg className="w-5 h-5 opacity-90" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+            <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
             </svg>
-            ออกจากระบบ
-          </button>
+            หน้าคัดกรอง
+          </Link>
+
+          <div className="hidden md:block md:mt-auto pt-4 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="flex items-center gap-3 px-4 py-3 rounded-xl text-rose-600 hover:bg-rose-50 transition-all font-semibold text-sm w-full text-left"
+            >
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+              </svg>
+              ออกจากระบบ
+            </button>
+          </div>
         </nav>
       </aside>
 
-      {/* Main Content - Full Width */}
-      <main className="flex-1 p-4 sm:p-8 md:p-10 overflow-y-auto w-full flex flex-col bg-slate-50/50">
-        <div className="w-full flex-grow max-w-7xl mx-auto">
-          {children}
-        </div>
-        <footer className="w-full pt-10 pb-6 mt-auto relative z-10 max-w-7xl mx-auto">
-          <div className="flex justify-center px-4">
-            <div className="flex items-center gap-2 sm:gap-3 bg-white/60 backdrop-blur-md border border-gray-200/50 rounded-full py-1.5 pr-4 pl-1.5 shadow-sm hover:shadow-md transition-shadow">
-              <div className="w-6 h-6 rounded-full bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center text-white shrink-0 shadow-sm">
-                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" /></svg>
-              </div>
-              <div className="text-[10px] sm:text-[11px] font-medium text-slate-600 truncate tracking-wide">
-                พัฒนาโดย <span className="text-emerald-600 font-bold">นายศุภชัย สุนารักษ์</span> <span className="hidden sm:inline text-slate-300">·</span><span className="sm:hidden"> </span>นักวิชาการสถิติ <span className="hidden sm:inline text-slate-300">·</span><span className="sm:hidden"> </span>กลุ่มงานสุขภาพดิจิทัล
-              </div>
-            </div>
-          </div>
+      {/* Main Content */}
+      <main className="flex-1 p-3.5 sm:p-6 md:p-8 overflow-y-auto w-full flex flex-col">
+        <div className="w-full flex-grow max-w-7xl mx-auto">{children}</div>
+        <footer className="w-full pt-8 pb-4 mt-auto max-w-7xl mx-auto text-center">
+          <p className="text-[11px] text-slate-500">
+            พัฒนาโดย <span className="text-emerald-600 font-semibold">นายศุภชัย สุนารักษ์</span> · นักวิชาการสถิติ · กลุ่มงานสุขภาพดิจิทัล
+          </p>
         </footer>
       </main>
     </div>
