@@ -11,7 +11,7 @@ const GAS_API_TOKEN = process.env.NEXT_PUBLIC_GAS_API_TOKEN || '';
 
 const SHEETS_URL_KEY = 'nhh_asm_google_sheet_url';
 const DEFAULT_SHEET_URL =
-  'https://script.google.com/macros/s/AKfycbwT3la42lb-2bRsd9bTiZmtXw_3Utvo1tNOOHb7qVRbBgxf7DWvQx_PeMmrlzXcE_cT/exec';
+  'https://script.google.com/macros/s/AKfycbykyk6qL1mzlzkwpud04zBHIst54BHDhs0Ltzua9qPZnAjjGZUbEdMKO6f9arE6U7e4/exec';
 const REQUEST_TIMEOUT_MS = 15000;
 
 export function saveGoogleSheetUrl(url: string): boolean {
