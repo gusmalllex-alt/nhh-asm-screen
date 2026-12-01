@@ -217,3 +217,35 @@ export function clearLoginAttempts(): void {
   if (typeof window === 'undefined') return;
   sessionStorage.removeItem(LOCKOUT_KEY);
 }
+
+// --- PDPA Data Masking & Privacy Helpers ---
+
+/**
+ * Mask personal name for PDPA display (e.g. "สมชาย" -> "สม***")
+ */
+export function maskName(name?: string): string {
+  const clean = sanitizeTextInput(name, 80);
+  if (!clean) return '-';
+  if (clean.length <= 2) return `${clean[0]}*`;
+  return `${clean.slice(0, 2)}${'*'.repeat(Math.min(4, clean.length - 2))}`;
+}
+
+/**
+ * Mask Thai phone number (e.g. "0812345678" -> "081-xxx-5678")
+ */
+export function maskPhone(phone?: string): string {
+  const digits = sanitizePhoneNumber(phone);
+  if (!digits) return '-';
+  if (digits.length < 7) return '***';
+  return `${digits.slice(0, 3)}-xxx-${digits.slice(-4)}`;
+}
+
+/**
+ * Mask house number for PDPA display (e.g. "123/4" -> "***")
+ */
+export function maskAddressNo(addressNo?: string): string {
+  const clean = sanitizeTextInput(addressNo, 30);
+  if (!clean) return '-';
+  return '***';
+}
+

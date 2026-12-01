@@ -8,6 +8,9 @@ import {
 } from '@/utils/googleSheets';
 import { SUB_DISTRICT_OPTIONS } from '@/components/PatientInfoForm';
 import {
+  maskAddressNo,
+  maskName,
+  maskPhone,
   sanitizeForSpreadsheet,
   sanitizePhoneNumber,
   sanitizeTextInput,
@@ -70,6 +73,7 @@ export default function AdminDataPage() {
   const [data, setData] = useState<DataRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState<'card' | 'table'>('card');
+  const [privacyMode, setPrivacyMode] = useState(true);
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
@@ -203,6 +207,11 @@ export default function AdminDataPage() {
   }, [filteredData, currentPage, itemsPerPage]);
 
   const handleExportCsv = () => {
+    const confirmed = window.confirm(
+      'คำเตือนด้านความปลอดภัย (PDPA):\nไฟล์ CSV ที่ส่งออกมีข้อมูลส่วนบุคคลและข้อมูลสุขภาพอ่อนไหว กรุณาเก็บรักษาในอุปกรณ์ที่ปลอดภัยและห้ามเผยแพร่ต่อบุคคลภายนอก\n\nยืนยันการส่งออกข้อมูลหรือไม่?'
+    );
+    if (!confirmed) return;
+
     const headers = [
       'ID',
       'วันที่ประเมิน',
@@ -269,6 +278,18 @@ export default function AdminDataPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPrivacyMode((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-all ${
+                privacyMode
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-amber-50 text-amber-800 border-amber-200'
+              }`}
+            >
+              {privacyMode ? '🔒 ปิดบัง PII (PDPA)' : '👁️ แสดงข้อมูลเต็ม'}
+            </button>
+
             {/* Card / Table Switcher */}
             <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200/70">
               <button
@@ -452,7 +473,9 @@ export default function AdminDataPage() {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <h3 className="text-base font-bold text-slate-900 truncate">
-                        {row.firstName} {row.lastName}
+                        {privacyMode
+                          ? `${maskName(row.firstName)} ${maskName(row.lastName)}`
+                          : `${row.firstName} ${row.lastName}`}
                       </h3>
                       <p className="text-xs text-slate-500">วันที่ประเมิน: {dateStr}</p>
                     </div>
@@ -469,7 +492,9 @@ export default function AdminDataPage() {
                     <span className="truncate">
                       {row.subDistrict || 'ไม่ระบุตำบล'}
                       {row.addressMoo ? ` ม.${row.addressMoo}` : ''}
-                      {row.addressNo ? ` เลขที่ ${row.addressNo}` : ''}
+                      {row.addressNo
+                        ? ` เลขที่ ${privacyMode ? maskAddressNo(row.addressNo) : row.addressNo}`
+                        : ''}
                     </span>
                     {phone && (
                       <a
@@ -479,7 +504,7 @@ export default function AdminDataPage() {
                         <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                           <path strokeLinecap="round" strokeLinejoin="round" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
                         </svg>
-                        {phone}
+                        {privacyMode ? maskPhone(phone) : phone}
                       </a>
                     )}
                   </div>
@@ -546,17 +571,21 @@ export default function AdminDataPage() {
                         {row.assessDate ? row.assessDate.split('T')[0] : '-'}
                       </td>
                       <td className="px-4 py-3.5 text-sm font-bold text-slate-900 whitespace-nowrap align-top">
-                        {row.firstName} {row.lastName}
+                        {privacyMode
+                          ? `${maskName(row.firstName)} ${maskName(row.lastName)}`
+                          : `${row.firstName} ${row.lastName}`}
                       </td>
                       <td className="px-4 py-3.5 text-xs text-slate-600 align-top">
                         <div>
-                          {row.addressNo ? `${row.addressNo} ` : ''}
+                          {row.addressNo
+                            ? `${privacyMode ? maskAddressNo(row.addressNo) : row.addressNo} `
+                            : ''}
                           {row.addressMoo ? `ม.${row.addressMoo} ` : ''}
                           {row.subDistrict || '-'}
                         </div>
                         {phone && (
                           <a href={`tel:${phone}`} className="text-sky-700 font-semibold hover:underline">
-                            {phone}
+                            {privacyMode ? maskPhone(phone) : phone}
                           </a>
                         )}
                       </td>

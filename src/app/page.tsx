@@ -6,6 +6,7 @@ import PatientInfoForm, { SUB_DISTRICT_OPTIONS } from '@/components/PatientInfoF
 import SymptomChecklist from '@/components/SymptomChecklist';
 import ScoreGuide from '@/components/ScoreGuide';
 import ResultModal from '@/components/ResultModal';
+import PdpaNoticeModal from '@/components/PdpaNoticeModal';
 import {
   calculateScreening,
   saveScreeningResult,
@@ -39,6 +40,8 @@ export default function HomePage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [result, setResult] = useState<ScreeningResult | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [pdpaConsent, setPdpaConsent] = useState(false);
+  const [isPdpaOpen, setIsPdpaOpen] = useState(false);
   const [error, setError] = useState('');
 
   const handleToggle = (id: string) => {
@@ -68,6 +71,10 @@ export default function HomePage() {
     }
     if (cleanPhone && cleanPhone.length < 9) {
       setError('กรุณากรอกเบอร์โทรศัพท์ 9–10 หลัก หรือเว้นว่างไว้');
+      return;
+    }
+    if (!pdpaConsent) {
+      setError('กรุณาติ๊กยินยอมตามประกาศความเป็นส่วนตัว (PDPA) ก่อนบันทึกข้อมูล');
       return;
     }
 
@@ -119,6 +126,7 @@ export default function HomePage() {
     setPhoneNumber('');
     setSelectedIds([]);
     setResult(null);
+    setPdpaConsent(false);
     setError('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -172,6 +180,32 @@ export default function HomePage() {
         <SymptomChecklist selectedIds={selectedIds} onToggle={handleToggle} />
 
         <ScoreGuide />
+
+        {/* PDPA Explicit Consent Card */}
+        <section className="app-card p-4 mb-4 border-sky-200/80 bg-sky-50/40" aria-label="ความยินยอมตาม พ.ร.บ. คุ้มครองข้อมูลส่วนบุคคล">
+          <label className="flex items-start gap-3 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={pdpaConsent}
+              onChange={(e) => setPdpaConsent(e.target.checked)}
+              className="mt-0.5 w-5 h-5 rounded-md border-slate-300 text-sky-600 focus:ring-sky-500 shrink-0 cursor-pointer"
+              id="pdpa_consent"
+            />
+            <span className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+              ข้าพเจ้า (ผู้รับการคัดกรอง/ผู้แทน) ได้รับทราบและ<strong className="text-slate-900">ยินยอม</strong>ให้โรงพยาบาลหนองหานและ อสม. เก็บรวบรวมและใช้ข้อมูลส่วนบุคคลและข้อมูลสุขภาพ เพื่อการคัดกรองและติดตามดูแลรักษาตาม{' '}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setIsPdpaOpen(true);
+                }}
+                className="text-sky-700 font-bold underline hover:text-sky-800"
+              >
+                ประกาศความเป็นส่วนตัว (PDPA)
+              </button>
+            </span>
+          </label>
+        </section>
 
         {/* Modern Footer */}
         <footer className="mt-6 mb-4 rounded-2xl bg-white/80 border border-slate-200/80 px-4 py-3.5 text-center shadow-sm">
@@ -236,6 +270,13 @@ export default function HomePage() {
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         onNewScreening={handleNewScreening}
+      />
+
+      {/* PDPA Privacy Notice Modal */}
+      <PdpaNoticeModal
+        isOpen={isPdpaOpen}
+        onClose={() => setIsPdpaOpen(false)}
+        onAccept={() => setPdpaConsent(true)}
       />
     </div>
   );

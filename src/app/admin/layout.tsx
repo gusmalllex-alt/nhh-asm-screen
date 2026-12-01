@@ -56,6 +56,31 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     return () => clearInterval(timer);
   }, [lockoutSec]);
 
+  // PDPA Idle Auto-Lock (15 minutes of inactivity)
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const IDLE_LIMIT_MS = 15 * 60 * 1000;
+    let idleTimer: ReturnType<typeof setTimeout>;
+
+    const resetIdleTimer = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        clearAdminSession();
+        setIsAuthenticated(false);
+        setError('เซสชันหมดอายุอัตโนมัติ (ไม่มีการใช้งาน 15 นาที) เพื่อความปลอดภัยตาม PDPA');
+      }, IDLE_LIMIT_MS);
+    };
+
+    const events = ['mousemove', 'keydown', 'touchstart', 'click'];
+    events.forEach((ev) => window.addEventListener(ev, resetIdleTimer, { passive: true }));
+    resetIdleTimer();
+
+    return () => {
+      clearTimeout(idleTimer);
+      events.forEach((ev) => window.removeEventListener(ev, resetIdleTimer));
+    };
+  }, [isAuthenticated]);
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (getLoginLockoutRemainingMs() > 0) {

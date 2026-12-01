@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useRef, useState } from 'react';
+import { maskName } from '@/utils/security';
 
 export interface Area3DItem {
   name: string;
@@ -653,7 +654,7 @@ export default function NongHan3DMap({
                   >
                     <div className="min-w-0">
                       <p className="font-bold text-slate-900 truncate">
-                        {c.firstName} {c.lastName}
+                        {maskName(c.firstName)} {maskName(c.lastName)}
                       </p>
                       <p className="text-[11px] text-slate-600 truncate">
                         {c.addressMoo ? `หมู่ ${c.addressMoo}` : ''} · {c.score} คะแนน

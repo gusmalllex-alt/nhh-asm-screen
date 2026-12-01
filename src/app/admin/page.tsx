@@ -20,6 +20,7 @@ import {
   LabelList,
 } from 'recharts';
 import NongHan3DMap from '@/components/NongHan3DMap';
+import { maskName, maskPhone } from '@/utils/security';
 
 interface DataRow {
   id: string;
@@ -65,6 +66,7 @@ export default function AdminDashboard() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [areaTab, setAreaTab] = useState<'table' | '3d'>('table');
+  const [privacyMode, setPrivacyMode] = useState(true);
 
   const loadData = async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -510,12 +512,25 @@ export default function AdminDashboard() {
                 </p>
               </div>
             </div>
-            <Link
-              href="/admin/data"
-              className="text-xs font-semibold text-sky-600 hover:text-sky-700 bg-sky-50 px-3 py-1.5 rounded-xl"
-            >
-              ดูทั้งหมด &rarr;
-            </Link>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPrivacyMode((v) => !v)}
+                className={`text-xs font-semibold px-3 py-1.5 rounded-xl border transition-all ${
+                  privacyMode
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                }`}
+              >
+                {privacyMode ? '🔒 ปิดบังชื่อ-เบอร์ (PDPA)' : '👁️ แสดงข้อมูลเต็ม'}
+              </button>
+              <Link
+                href="/admin/data"
+                className="text-xs font-semibold text-sky-600 hover:text-sky-700 bg-sky-50 px-3 py-1.5 rounded-xl"
+              >
+                ดูทั้งหมด &rarr;
+              </Link>
+            </div>
           </div>
 
           {analytics.urgentPatients.length === 0 ? (
@@ -546,7 +561,9 @@ export default function AdminDashboard() {
                           {p.score} คะแนน · {isRed ? 'ส่งพบแพทย์' : 'เฝ้าระวังสูง'}
                         </span>
                         <span className="font-bold text-sm text-slate-900">
-                          {p.firstName} {p.lastName}
+                          {privacyMode
+                            ? `${maskName(p.firstName)} ${maskName(p.lastName)}`
+                            : `${p.firstName} ${p.lastName}`}
                         </span>
                         <span className="text-[11px] text-slate-500">
                           {p.assessDate ? p.assessDate.split('T')[0] : ''}
@@ -558,7 +575,7 @@ export default function AdminDashboard() {
                       <p className="text-[11px] text-slate-500">
                         {p.subDistrict || 'ไม่ระบุตำบล'}
                         {p.addressMoo ? ` หมู่ ${p.addressMoo}` : ''}
-                        {p.addressNo ? ` บ้านเลขที่ ${p.addressNo}` : ''}
+                        {!privacyMode && p.addressNo ? ` บ้านเลขที่ ${p.addressNo}` : ''}
                       </p>
                     </div>
 
@@ -570,7 +587,7 @@ export default function AdminDashboard() {
                         <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                           <path strokeLinecap="round" strokeLinejoin="round" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
                         </svg>
-                        โทร {phone}
+                        โทร {privacyMode ? maskPhone(phone) : phone}
                       </a>
                     ) : (
                       <span className="text-[11px] text-slate-400 shrink-0">ไม่มีเบอร์โทร</span>

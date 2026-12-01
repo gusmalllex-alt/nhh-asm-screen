@@ -1,4 +1,9 @@
-import { safeJsonParse } from '@/utils/security';
+import {
+  maskAddressNo,
+  maskName,
+  maskPhone,
+  safeJsonParse,
+} from '@/utils/security';
 
 export interface ScreeningItem {
   id: string;
@@ -140,13 +145,21 @@ export function calculateScreening(selectedIds: string[]): {
 }
 
 const STORAGE_KEY = 'nhh_asm_screening_history';
+const LOCAL_RETENTION_MS = 24 * 60 * 60 * 1000; // PDPA Storage Limitation: 24 hours in local browser
 
 export function saveScreeningResult(result: ScreeningResult): void {
   if (typeof window === 'undefined') return;
   const existing = getScreeningHistory();
-  existing.unshift(result);
-  // เก็บไว้สูงสุด 100 รายการ
-  const trimmed = existing.slice(0, 100);
+  // PDPA Data Minimization: store masked PII in browser localStorage
+  const minimized: ScreeningResult = {
+    ...result,
+    firstName: maskName(result.firstName),
+    lastName: maskName(result.lastName),
+    addressNo: result.addressNo ? maskAddressNo(result.addressNo) : '',
+    phoneNumber: result.phoneNumber ? maskPhone(result.phoneNumber) : '',
+  };
+  existing.unshift(minimized);
+  const trimmed = existing.slice(0, 50);
   localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
 }
 
@@ -154,14 +167,20 @@ export function getScreeningHistory(): ScreeningResult[] {
   if (typeof window === 'undefined') return [];
   const parsed = safeJsonParse<unknown>(localStorage.getItem(STORAGE_KEY));
   if (!Array.isArray(parsed)) return [];
-  return parsed.filter(
+  const cutoff = Date.now() - LOCAL_RETENTION_MS;
+  const valid = parsed.filter(
     (item): item is ScreeningResult =>
       Boolean(item) &&
       typeof item === 'object' &&
       typeof (item as ScreeningResult).id === 'string' &&
       typeof (item as ScreeningResult).firstName === 'string' &&
-      typeof (item as ScreeningResult).level === 'string'
+      typeof (item as ScreeningResult).level === 'string' &&
+      (!item.createdAt || new Date(item.createdAt).getTime() >= cutoff)
   );
+  if (valid.length !== parsed.length) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(valid));
+  }
+  return valid;
 }
 
 export function deleteScreeningResult(id: string): void {
