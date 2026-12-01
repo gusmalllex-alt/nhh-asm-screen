@@ -21,7 +21,7 @@ const CSP_POLICY = [
   "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
-  "img-src 'self' data: blob: https://*.tile.openstreetmap.org https://unpkg.com",
+  "img-src 'self' data: blob: https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com https://unpkg.com",
   "connect-src 'self' https://script.google.com https://script.googleusercontent.com",
   "object-src 'none'",
   "base-uri 'self'",
