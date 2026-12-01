@@ -1,3 +1,19 @@
+function sanitizeCell_(val) {
+  if (val === null || val === undefined) return '';
+  var s = String(val).replace(/[\u0000-\u001F\u007F]/g, '').trim();
+  if (/^[=+\-@\t\r]/.test(s)) {
+    return "'" + s;
+  }
+  return s;
+}
+
+function isAuthorizedToken_(providedToken) {
+  var expected = PropertiesService.getScriptProperties().getProperty('API_TOKEN');
+  // If API_TOKEN is not configured in Script Properties yet, allow for backward compatibility
+  if (!expected) return true;
+  return providedToken === expected;
+}
+
 function doPost(e) {
   try {
     var data = JSON.parse(e.postData.contents);
@@ -23,6 +39,9 @@ function doPost(e) {
     var action = data.action || 'add';
     
     if (action === 'delete') {
+      if (!isAuthorizedToken_(data.apiToken)) {
+        throw new Error("Unauthorized");
+      }
       var targetId = data.id;
       var rows = sheet.getDataRange().getValues();
       var rowIndexToDelete = -1;
@@ -46,6 +65,9 @@ function doPost(e) {
       }
       
     } else if (action === 'update') {
+      if (!isAuthorizedToken_(data.apiToken)) {
+        throw new Error("Unauthorized");
+      }
       var targetId = data.id;
       var rows = sheet.getDataRange().getValues();
       var rowIndexToUpdate = -1;
@@ -81,15 +103,15 @@ function doPost(e) {
     } else {
       // action === 'add' (ค่าเริ่มต้น)
       sheet.appendRow([
-        data.id,
-        data.firstName,
-        data.lastName,
-        data.assessDate,
-        data.score,
-        data.selectedItems,
-        data.levelLabel,
-        data.recommendation,
-        data.createdAt
+        sanitizeCell_(data.id),
+        sanitizeCell_(data.firstName),
+        sanitizeCell_(data.lastName),
+        sanitizeCell_(data.assessDate),
+        Number(data.score) || 0,
+        sanitizeCell_(data.selectedItems),
+        sanitizeCell_(data.levelLabel),
+        sanitizeCell_(data.recommendation),
+        sanitizeCell_(data.createdAt)
       ]);
       return ContentService.createTextOutput(JSON.stringify({
         status: "success",
@@ -107,6 +129,19 @@ function doPost(e) {
 
 function doGet(e) {
   try {
+    // ถ้ามีการส่งพารามิเตอร์ตรวจสอบการเชื่อมต่อ
+    if (e && e.parameter && e.parameter.check === 'test') {
+      return ContentService.createTextOutput("OK").setMimeType(ContentService.MimeType.TEXT);
+    }
+
+    var token = (e && e.parameter && e.parameter.token) ? e.parameter.token : '';
+    if (!isAuthorizedToken_(token)) {
+      return ContentService.createTextOutput(JSON.stringify({
+        status: "error",
+        message: "Unauthorized"
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
     var ss = SpreadsheetApp.openById("168lddYtJ4qJ055OSM1kqiR50QbDv6jK4jaIbOKgxGOs");
     var sheet = ss.getSheets()[0];
     

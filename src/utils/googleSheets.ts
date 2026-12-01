@@ -1,10 +1,13 @@
 import { type ScreeningResult, screeningItems } from '@/data/screeningData';
 import {
+  isAdminSessionValid,
   isAllowedGoogleScriptUrl,
   sanitizeForSpreadsheet,
   sanitizePhoneNumber,
   sanitizeTextInput,
 } from '@/utils/security';
+
+const GAS_API_TOKEN = process.env.NEXT_PUBLIC_GAS_API_TOKEN || '';
 
 const SHEETS_URL_KEY = 'nhh_asm_google_sheet_url';
 const DEFAULT_SHEET_URL =
@@ -60,6 +63,7 @@ function buildSanitizedPayload(result: ScreeningResult, action?: 'update') {
 
   return {
     ...(action ? { action } : {}),
+    ...(GAS_API_TOKEN ? { apiToken: GAS_API_TOKEN } : {}),
     id: sanitizeTextInput(result.id, 80),
     firstName: sanitizeForSpreadsheet(result.firstName, 80),
     lastName: sanitizeForSpreadsheet(result.lastName, 80),
@@ -111,11 +115,15 @@ export async function sendToGoogleSheet(
 }
 
 export async function fetchGoogleSheetData() {
+  if (!isAdminSessionValid()) return [];
   const url = getGoogleSheetUrl();
   if (!url || !isAllowedGoogleScriptUrl(url)) return [];
 
   try {
-    const response = await fetchWithTimeout(url, { method: 'GET', mode: 'cors' });
+    const requestUrl = GAS_API_TOKEN
+      ? `${url}?token=${encodeURIComponent(GAS_API_TOKEN)}`
+      : url;
+    const response = await fetchWithTimeout(requestUrl, { method: 'GET', mode: 'cors' });
     if (!response.ok) throw new Error(`HTTP error: ${response.status}`);
     const data = await response.json();
     if (data && data.status === 'success' && Array.isArray(data.data)) {
@@ -129,6 +137,7 @@ export async function fetchGoogleSheetData() {
 }
 
 export async function deleteGoogleSheetData(id: string): Promise<boolean> {
+  if (!isAdminSessionValid()) return false;
   const url = getGoogleSheetUrl();
   const cleanId = sanitizeTextInput(id, 80);
   if (!url || !cleanId || !isAllowedGoogleScriptUrl(url)) return false;
@@ -138,7 +147,11 @@ export async function deleteGoogleSheetData(id: string): Promise<boolean> {
       method: 'POST',
       mode: 'cors',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action: 'delete', id: cleanId }),
+      body: JSON.stringify({
+        action: 'delete',
+        id: cleanId,
+        ...(GAS_API_TOKEN ? { apiToken: GAS_API_TOKEN } : {}),
+      }),
     });
     if (!response.ok) return false;
     const data = await response.json();
@@ -150,6 +163,7 @@ export async function deleteGoogleSheetData(id: string): Promise<boolean> {
 }
 
 export async function updateGoogleSheetData(result: ScreeningResult): Promise<boolean> {
+  if (!isAdminSessionValid()) return false;
   const url = getGoogleSheetUrl();
   if (!url || !isAllowedGoogleScriptUrl(url)) return false;
 

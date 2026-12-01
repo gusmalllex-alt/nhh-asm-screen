@@ -73,7 +73,7 @@ export default function AdminDataPage() {
   const [data, setData] = useState<DataRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState<'card' | 'table'>('card');
-  const [privacyMode, setPrivacyMode] = useState(true);
+  const [privacyMode, setPrivacyMode] = useState(false);
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');

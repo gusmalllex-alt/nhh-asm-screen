@@ -66,7 +66,7 @@ export default function AdminDashboard() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [areaTab, setAreaTab] = useState<'table' | '3d'>('table');
-  const [privacyMode, setPrivacyMode] = useState(true);
+  const [privacyMode, setPrivacyMode] = useState(false);
 
   const loadData = async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -942,7 +942,7 @@ export default function AdminDashboard() {
                 </table>
               </div>
             ) : (
-              <NongHan3DMap areaData={analytics.areaData} rawRecords={filteredData} />
+              <NongHan3DMap areaData={analytics.areaData} rawRecords={filteredData} privacyMode={privacyMode} />
             )}
           </div>
         </div>

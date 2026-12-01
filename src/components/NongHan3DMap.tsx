@@ -29,6 +29,7 @@ interface NongHan3DMapProps {
   areaData: Area3DItem[];
   rawRecords?: RawRecord3D[];
   tall?: boolean;
+  privacyMode?: boolean;
 }
 
 interface SubDistrictShape {
@@ -182,6 +183,7 @@ export default function NongHan3DMap({
   areaData,
   rawRecords = [],
   tall = false,
+  privacyMode = false,
 }: NongHan3DMapProps) {
   // Clean, comfortable 3D angle by default so labels & shapes never overlap
   const [rotateZ, setRotateZ] = useState(0);
@@ -654,7 +656,9 @@ export default function NongHan3DMap({
                   >
                     <div className="min-w-0">
                       <p className="font-bold text-slate-900 truncate">
-                        {maskName(c.firstName)} {maskName(c.lastName)}
+                        {privacyMode
+                          ? `${maskName(c.firstName)} ${maskName(c.lastName)}`
+                          : `${c.firstName || ''} ${c.lastName || ''}`}
                       </p>
                       <p className="text-[11px] text-slate-600 truncate">
                         {c.addressMoo ? `หมู่ ${c.addressMoo}` : ''} · {c.score} คะแนน
