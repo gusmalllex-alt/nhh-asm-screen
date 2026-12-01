@@ -127,7 +127,21 @@ export async function fetchGoogleSheetData() {
     if (!response.ok) throw new Error(`HTTP error: ${response.status}`);
     const data = await response.json();
     if (data && data.status === 'success' && Array.isArray(data.data)) {
-      return data.data;
+      return data.data.map((row: Record<string, unknown>) => ({
+        id: String(row?.id ?? ''),
+        firstName: String(row?.firstName ?? ''),
+        lastName: String(row?.lastName ?? ''),
+        assessDate: String(row?.assessDate ?? ''),
+        score: Number(row?.score) || 0,
+        addressNo: String(row?.addressNo ?? ''),
+        addressMoo: String(row?.addressMoo ?? ''),
+        subDistrict: String(row?.subDistrict ?? ''),
+        phoneNumber: String(row?.phoneNumber ?? ''),
+        selectedItems: String(row?.selectedItems ?? ''),
+        levelLabel: String(row?.levelLabel ?? ''),
+        recommendation: String(row?.recommendation ?? ''),
+        createdAt: String(row?.createdAt ?? ''),
+      }));
     }
     return [];
   } catch (error) {
