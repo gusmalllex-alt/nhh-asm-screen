@@ -19,7 +19,6 @@ import {
   Bar,
   LabelList,
 } from 'recharts';
-import MapDashboard from '@/components/MapDashboard';
 import NongHan3DMap from '@/components/NongHan3DMap';
 
 interface DataRow {
@@ -65,7 +64,7 @@ export default function AdminDashboard() {
   const [refreshing, setRefreshing] = useState(false);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
-  const [mapTab, setMapTab] = useState<'2d' | '3d'>('2d');
+  const [areaTab, setAreaTab] = useState<'table' | '3d'>('table');
 
   const loadData = async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -201,18 +200,25 @@ export default function AdminDashboard() {
       (acc, curr) => {
         const area = curr.subDistrict || 'ไม่ระบุ';
         if (!acc[area]) {
-          acc[area] = { name: area, ปกติ: 0, เฝ้าระวัง: 0, พบแพทย์: 0, total: 0 };
+          acc[area] = { name: area, ปกติ: 0, เฝ้าระวัง: 0, พบแพทย์: 0, total: 0, scoreSum: 0 };
         }
         acc[area].total += 1;
+        acc[area].scoreSum += Number(curr.score) || 0;
         if (curr.levelLabel?.includes('ปกติ')) acc[area].ปกติ += 1;
         else if (curr.levelLabel?.includes('เฝ้าระวัง')) acc[area].เฝ้าระวัง += 1;
         else if (curr.levelLabel?.includes('พบแพทย์')) acc[area].พบแพทย์ += 1;
         return acc;
       },
-      {} as Record<string, { name: string; ปกติ: number; เฝ้าระวัง: number; พบแพทย์: number; total: number }>
+      {} as Record<string, { name: string; ปกติ: number; เฝ้าระวัง: number; พบแพทย์: number; total: number; scoreSum: number }>
     );
 
-    const areaData = Object.values(areaMap).sort((a, b) => b.total - a.total);
+    const areaData = Object.values(areaMap)
+      .map((a) => ({
+        ...a,
+        riskRate: a.total > 0 ? Math.round(((a.พบแพทย์ + a.เฝ้าระวัง) / a.total) * 100) : 0,
+        avgScore: a.total > 0 ? (a.scoreSum / a.total).toFixed(1) : '0.0',
+      }))
+      .sort((a, b) => b.total - a.total);
 
     // Area Hotspot Ranking: sort by red cases, then high-risk %
     const areaHotspots = Object.values(areaMap)
@@ -809,25 +815,25 @@ export default function AdminDashboard() {
         <div className="bg-white p-5 rounded-3xl shadow-sm border border-slate-200/80 flex flex-col">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <h2 className="text-base sm:text-lg font-bold text-slate-900">
-              แผนที่การกระจายตัว (อ.หนองหาน)
+              ตารางสรุปข้อมูลรายตำบล (อ.หนองหาน)
             </h2>
             <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200/80">
               <button
                 type="button"
-                onClick={() => setMapTab('2d')}
+                onClick={() => setAreaTab('table')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                  mapTab === '2d'
+                  areaTab === 'table'
                     ? 'bg-white text-sky-700 shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                🗺️ แผนที่ 2D
+                📋 ตารางสรุป
               </button>
               <button
                 type="button"
-                onClick={() => setMapTab('3d')}
+                onClick={() => setAreaTab('3d')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                  mapTab === '3d'
+                  areaTab === '3d'
                     ? 'bg-gradient-to-r from-sky-600 to-teal-500 text-white shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
@@ -837,9 +843,87 @@ export default function AdminDashboard() {
             </div>
           </div>
 
-          <div className="flex-1 w-full relative min-h-[380px]">
-            {mapTab === '2d' ? (
-              <MapDashboard areaData={analytics.areaData} />
+          <div className="flex-1 w-full relative">
+            {areaTab === 'table' ? (
+              <div className="overflow-x-auto rounded-2xl border border-slate-200/80">
+                <table className="w-full text-left border-collapse min-w-[520px]">
+                  <thead className="bg-slate-50 border-b border-slate-200">
+                    <tr>
+                      <th className="px-3.5 py-3 text-xs font-bold text-slate-600">ตำบล</th>
+                      <th className="px-3 py-3 text-xs font-bold text-slate-600 text-center">ทั้งหมด</th>
+                      <th className="px-3 py-3 text-xs font-bold text-emerald-700 text-center">ปกติ</th>
+                      <th className="px-3 py-3 text-xs font-bold text-amber-700 text-center">เฝ้าระวัง</th>
+                      <th className="px-3 py-3 text-xs font-bold text-rose-700 text-center">พบแพทย์</th>
+                      <th className="px-3 py-3 text-xs font-bold text-slate-600 text-center">Avg Score</th>
+                      <th className="px-3.5 py-3 text-xs font-bold text-slate-600 text-right">อัตราเสี่ยง</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
+                    {analytics.areaData.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-10 text-center text-slate-400">
+                          ไม่พบข้อมูลพื้นที่
+                        </td>
+                      </tr>
+                    ) : (
+                      analytics.areaData.map((row) => (
+                        <tr key={row.name} className="hover:bg-slate-50/80 transition-colors">
+                          <td className="px-3.5 py-2.5 font-semibold text-slate-800 whitespace-nowrap">
+                            {row.name}
+                          </td>
+                          <td className="px-3 py-2.5 text-center font-bold text-slate-900">
+                            {row.total}
+                          </td>
+                          <td className="px-3 py-2.5 text-center">
+                            <span className="inline-block min-w-[28px] px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold text-xs">
+                              {row.ปกติ}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-center">
+                            <span className="inline-block min-w-[28px] px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-800 font-semibold text-xs">
+                              {row.เฝ้าระวัง}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-center">
+                            <span className="inline-block min-w-[28px] px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-700 font-bold text-xs">
+                              {row.พบแพทย์}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-center font-semibold text-slate-700">
+                            {row.avgScore}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold ${
+                                row.riskRate >= 50
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : row.riskRate >= 25
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-emerald-100 text-emerald-700'
+                              }`}
+                            >
+                              {row.riskRate}%
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                  {analytics.areaData.length > 0 && (
+                    <tfoot className="bg-slate-50 border-t border-slate-200 font-bold text-xs sm:text-sm">
+                      <tr>
+                        <td className="px-3.5 py-2.5 text-slate-900">รวมทั้งหมด</td>
+                        <td className="px-3 py-2.5 text-center text-slate-900">{analytics.total}</td>
+                        <td className="px-3 py-2.5 text-center text-emerald-700">{analytics.greenCount}</td>
+                        <td className="px-3 py-2.5 text-center text-amber-700">{analytics.yellowCount}</td>
+                        <td className="px-3 py-2.5 text-center text-rose-700">{analytics.redCount}</td>
+                        <td className="px-3 py-2.5 text-center text-slate-700">{analytics.avgScore}</td>
+                        <td className="px-3.5 py-2.5 text-right text-rose-700">{analytics.highRiskPct}%</td>
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
             ) : (
               <NongHan3DMap areaData={analytics.areaData} rawRecords={filteredData} />
             )}
