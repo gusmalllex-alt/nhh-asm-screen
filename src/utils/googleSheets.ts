@@ -127,21 +127,61 @@ export async function fetchGoogleSheetData() {
     if (!response.ok) throw new Error(`HTTP error: ${response.status}`);
     const data = await response.json();
     if (data && data.status === 'success' && Array.isArray(data.data)) {
-      return data.data.map((row: Record<string, unknown>) => ({
-        id: String(row?.id ?? ''),
-        firstName: String(row?.firstName ?? ''),
-        lastName: String(row?.lastName ?? ''),
-        assessDate: String(row?.assessDate ?? ''),
-        score: Number(row?.score) || 0,
-        addressNo: String(row?.addressNo ?? ''),
-        addressMoo: String(row?.addressMoo ?? ''),
-        subDistrict: String(row?.subDistrict ?? ''),
-        phoneNumber: String(row?.phoneNumber ?? ''),
-        selectedItems: String(row?.selectedItems ?? ''),
-        levelLabel: String(row?.levelLabel ?? ''),
-        recommendation: String(row?.recommendation ?? ''),
-        createdAt: String(row?.createdAt ?? ''),
-      }));
+      return data.data.map((row: Record<string, unknown>) => {
+        // Detect shifted 9-column response where row[4..8] are addressNo, addressMoo, subDistrict, phoneNumber, score
+        const isShifted =
+          row?.subDistrict === undefined &&
+          (String(row?.levelLabel ?? '').startsWith('ตำบล') ||
+            typeof row?.createdAt === 'number');
+
+        if (isShifted) {
+          const parsedScore = Number(row?.createdAt) || 0;
+          const derivedLevel =
+            parsedScore >= 4
+              ? 'อาการรุนแรง — ส่งพบแพทย์'
+              : parsedScore >= 2
+                ? 'เฝ้าระวัง — ติดตามอาการ'
+                : 'ปกติ — ดูแลตัวเองที่บ้าน';
+          const derivedRec =
+            parsedScore >= 4
+              ? 'ควรนำส่งโรงพยาบาลหรือสถานพยาบาลใกล้บ้านทันที เพื่อพบแพทย์โดยเร็ว อาจมีภาวะฉุกเฉินที่ต้องรักษาอย่างเร่งด่วน'
+              : parsedScore >= 2
+                ? 'ควรติดตามอาการอย่างใกล้ชิด แนะนำพบแพทย์ภายใน 24 ชั่วโมง หากอาการแย่ลงให้นำส่งโรงพยาบาลทันที'
+                : 'สามารถดูแลตัวเองที่บ้านได้ พักผ่อนให้เพียงพอ ดื่มน้ำสะอาดมากๆ';
+
+          return {
+            id: String(row?.id ?? ''),
+            firstName: String(row?.firstName ?? ''),
+            lastName: String(row?.lastName ?? ''),
+            assessDate: String(row?.assessDate ?? ''),
+            addressNo: String(row?.score ?? ''),
+            addressMoo: String(row?.selectedItems ?? ''),
+            subDistrict: String(row?.levelLabel ?? ''),
+            phoneNumber: String(row?.recommendation ?? ''),
+            score: parsedScore,
+            selectedItems: '-',
+            levelLabel: derivedLevel,
+            recommendation: derivedRec,
+            createdAt: '',
+          };
+        }
+
+        return {
+          id: String(row?.id ?? ''),
+          firstName: String(row?.firstName ?? ''),
+          lastName: String(row?.lastName ?? ''),
+          assessDate: String(row?.assessDate ?? ''),
+          score: Number(row?.score) || 0,
+          addressNo: String(row?.addressNo ?? ''),
+          addressMoo: String(row?.addressMoo ?? ''),
+          subDistrict: String(row?.subDistrict ?? ''),
+          phoneNumber: String(row?.phoneNumber ?? ''),
+          selectedItems: String(row?.selectedItems ?? ''),
+          levelLabel: String(row?.levelLabel ?? ''),
+          recommendation: String(row?.recommendation ?? ''),
+          createdAt: String(row?.createdAt ?? ''),
+        };
+      });
     }
     return [];
   } catch (error) {

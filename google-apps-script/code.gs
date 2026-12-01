@@ -20,20 +20,24 @@ function doPost(e) {
     var ss = SpreadsheetApp.openById("168lddYtJ4qJ055OSM1kqiR50QbDv6jK4jaIbOKgxGOs");
     var sheet = ss.getSheets()[0];
     
-    // สร้างหัวตารางกรณีเปิดใช้งานครั้งแรก
+    // สร้างหัวตารางกรณีเปิดใช้งานครั้งแรก (13 คอลัมน์)
     if (sheet.getLastRow() === 0) {
       sheet.appendRow([
         "ID การประเมิน",
         "ชื่อ",
         "นามสกุล",
         "วันที่ประเมิน",
+        "บ้านเลขที่",
+        "หมู่ที่",
+        "ตำบล",
+        "เบอร์โทรศัพท์",
         "คะแนนที่ได้",
         "อาการคัดกรองที่พบ",
         "ระดับความรุนแรง (สี)",
         "ข้อแนะนำ",
         "เวลาที่บันทึกข้อมูลในระบบ"
       ]);
-      sheet.getRange("A1:I1").setFontWeight("bold").setBackground("#e0f2fe");
+      sheet.getRange("A1:M1").setFontWeight("bold").setBackground("#e0f2fe");
     }
     
     var action = data.action || 'add';
@@ -80,17 +84,21 @@ function doPost(e) {
       }
       
       if (rowIndexToUpdate !== -1) {
-        // อัปเดตข้อมูลในแถวที่เจอ
-        var updateRange = sheet.getRange(rowIndexToUpdate, 2, 1, 8); // คอลัมน์ B ถึง I
+        // อัปเดตข้อมูลในแถวที่เจอ (คอลัมน์ B ถึง M)
+        var updateRange = sheet.getRange(rowIndexToUpdate, 2, 1, 12);
         updateRange.setValues([[
-          data.firstName,
-          data.lastName,
-          data.assessDate,
-          data.score,
-          data.selectedItems,
-          data.levelLabel,
-          data.recommendation,
-          data.createdAt // หรือจะใช้วันที่อัปเดตใหม่
+          sanitizeCell_(data.firstName),
+          sanitizeCell_(data.lastName),
+          sanitizeCell_(data.assessDate),
+          sanitizeCell_(data.addressNo),
+          sanitizeCell_(data.addressMoo),
+          sanitizeCell_(data.subDistrict),
+          sanitizeCell_(data.phoneNumber),
+          Number(data.score) || 0,
+          sanitizeCell_(data.selectedItems),
+          sanitizeCell_(data.levelLabel),
+          sanitizeCell_(data.recommendation),
+          sanitizeCell_(data.createdAt)
         ]]);
         return ContentService.createTextOutput(JSON.stringify({
           status: "success",
@@ -107,6 +115,10 @@ function doPost(e) {
         sanitizeCell_(data.firstName),
         sanitizeCell_(data.lastName),
         sanitizeCell_(data.assessDate),
+        sanitizeCell_(data.addressNo),
+        sanitizeCell_(data.addressMoo),
+        sanitizeCell_(data.subDistrict),
+        sanitizeCell_(data.phoneNumber),
         Number(data.score) || 0,
         sanitizeCell_(data.selectedItems),
         sanitizeCell_(data.levelLabel),
@@ -163,11 +175,15 @@ function doGet(e) {
         firstName: row[1],
         lastName: row[2],
         assessDate: row[3],
-        score: row[4],
-        selectedItems: row[5],
-        levelLabel: row[6],
-        recommendation: row[7],
-        createdAt: row[8]
+        addressNo: row[4],
+        addressMoo: row[5],
+        subDistrict: row[6],
+        phoneNumber: row[7],
+        score: row[8],
+        selectedItems: row[9],
+        levelLabel: row[10],
+        recommendation: row[11],
+        createdAt: row[12]
       };
     });
     
