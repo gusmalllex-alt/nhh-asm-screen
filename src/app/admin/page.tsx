@@ -20,6 +20,7 @@ import {
   LabelList,
 } from 'recharts';
 import MapDashboard from '@/components/MapDashboard';
+import NongHan3DMap from '@/components/NongHan3DMap';
 
 interface DataRow {
   id: string;
@@ -64,6 +65,7 @@ export default function AdminDashboard() {
   const [refreshing, setRefreshing] = useState(false);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [mapTab, setMapTab] = useState<'2d' | '3d'>('2d');
 
   const loadData = async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -805,11 +807,42 @@ export default function AdminDashboard() {
         </div>
 
         <div className="bg-white p-5 rounded-3xl shadow-sm border border-slate-200/80 flex flex-col">
-          <h2 className="text-base sm:text-lg font-bold text-slate-900 mb-4">
-            แผนที่การกระจายตัว (Map Dashboard)
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900">
+              แผนที่การกระจายตัว (อ.หนองหาน)
+            </h2>
+            <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200/80">
+              <button
+                type="button"
+                onClick={() => setMapTab('2d')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  mapTab === '2d'
+                    ? 'bg-white text-sky-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                🗺️ แผนที่ 2D
+              </button>
+              <button
+                type="button"
+                onClick={() => setMapTab('3d')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  mapTab === '3d'
+                    ? 'bg-gradient-to-r from-sky-600 to-teal-500 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                🧊 มุมมอง 3D
+              </button>
+            </div>
+          </div>
+
           <div className="flex-1 w-full relative min-h-[380px]">
-            <MapDashboard areaData={analytics.areaData} />
+            {mapTab === '2d' ? (
+              <MapDashboard areaData={analytics.areaData} />
+            ) : (
+              <NongHan3DMap areaData={analytics.areaData} rawRecords={filteredData} />
+            )}
           </div>
         </div>
       </div>

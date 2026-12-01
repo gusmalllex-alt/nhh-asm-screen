@@ -172,6 +172,19 @@ export default function HomePage() {
         <SymptomChecklist selectedIds={selectedIds} onToggle={handleToggle} />
 
         <ScoreGuide />
+
+        {/* Modern Footer */}
+        <footer className="mt-6 mb-4 rounded-2xl bg-white/80 border border-slate-200/80 px-4 py-3.5 text-center shadow-sm">
+          <div className="flex items-center justify-center gap-2 mb-1">
+            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+            <span className="text-xs font-bold text-slate-800">
+              โรงพยาบาลหนองหาน จังหวัดอุดรธานี
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-500">
+            พัฒนาโดย <span className="font-semibold text-sky-700">นายศุภชัย สุนารักษ์</span> · นักวิชาการสถิติ · กลุ่มงานสุขภาพดิจิทัล
+          </p>
+        </footer>
       </main>
 
       {/* Sticky Thumb-Friendly Mobile Bottom Bar */}

@@ -188,38 +188,47 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   ];
 
   return (
-    <div className="min-h-[100dvh] bg-slate-50 flex flex-col md:flex-row">
-      {/* Sidebar on Desktop / Compact Topbar on Mobile */}
-      <aside className="w-full md:w-64 bg-white border-b md:border-b-0 md:border-r border-slate-200/80 z-20 shrink-0 flex flex-col">
-        <div className="px-4 py-3.5 md:p-6 border-b border-slate-100 flex items-center justify-between gap-3">
+    <div className="min-h-[100dvh] bg-slate-100/70 flex flex-col md:flex-row">
+      {/* Sidebar on Desktop / Sleek App Header + Nav on Mobile */}
+      <aside className="w-full md:w-72 bg-gradient-to-b from-slate-900 via-slate-900 to-sky-950 text-white z-20 shrink-0 flex flex-col shadow-xl">
+        <div className="px-4 py-3.5 md:p-6 border-b border-white/10 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <Image src={logoImg} alt="Logo" width={36} height={36} className="rounded-xl shrink-0" />
+            <div className="w-10 h-10 rounded-2xl bg-white/15 border border-white/20 p-1 flex items-center justify-center shrink-0">
+              <Image src={logoImg} alt="Logo" width={34} height={34} className="rounded-xl object-contain" />
+            </div>
             <div className="min-w-0">
-              <h2 className="text-base md:text-lg font-bold text-slate-900 truncate">SOS Score 3 สี</h2>
-              <p className="text-[11px] font-medium text-slate-400 truncate">โรงพยาบาลหนองหาน</p>
+              <div className="flex items-center gap-1.5">
+                <h2 className="text-base md:text-lg font-extrabold tracking-tight text-white truncate">
+                  SOS Score 3 สี
+                </h2>
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+              </div>
+              <p className="text-[11px] font-medium text-sky-200/80 truncate">
+                โรงพยาบาลหนองหาน · Admin
+              </p>
             </div>
           </div>
 
           <button
             type="button"
             onClick={handleLogout}
-            className="md:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 text-rose-600 text-xs font-semibold"
+            className="md:hidden inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-rose-500/20 border border-rose-400/30 text-rose-200 text-xs font-semibold"
           >
-            ออก
+            ออกจากระบบ
           </button>
         </div>
 
-        <nav className="px-3 py-2.5 md:p-4 flex md:flex-col gap-2 overflow-x-auto flex-1">
+        <nav className="px-3 py-2.5 md:p-4 flex md:flex-col gap-1.5 overflow-x-auto flex-1">
           {navItems.map((item) => {
             const isActive = pathname === item.path;
             return (
               <Link
                 key={item.path}
                 href={item.path}
-                className={`flex items-center gap-2.5 px-4 py-2.5 md:py-3 rounded-xl whitespace-nowrap text-sm font-semibold transition-all ${
+                className={`flex items-center gap-3 px-4 py-2.5 md:py-3 rounded-2xl whitespace-nowrap text-xs sm:text-sm font-semibold transition-all ${
                   isActive
-                    ? 'bg-sky-600 text-white shadow-sm shadow-sky-600/25'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    ? 'bg-gradient-to-r from-sky-500 to-teal-500 text-white shadow-lg shadow-sky-500/25'
+                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
                 }`}
               >
                 <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -232,19 +241,23 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
           <Link
             href="/"
-            className="flex items-center gap-2.5 px-4 py-2.5 md:py-3 rounded-xl whitespace-nowrap text-sm font-semibold text-slate-600 hover:bg-slate-100"
+            className="flex items-center gap-3 px-4 py-2.5 md:py-3 rounded-2xl whitespace-nowrap text-xs sm:text-sm font-semibold text-slate-300 hover:bg-white/10 hover:text-white transition-all"
           >
             <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
             </svg>
-            หน้าคัดกรอง
+            หน้าคัดกรอง อสม.
           </Link>
 
-          <div className="hidden md:block md:mt-auto pt-4 border-t border-slate-100">
+          <div className="hidden md:block md:mt-auto pt-4 border-t border-white/10 space-y-3">
+            <div className="px-3 py-2.5 rounded-2xl bg-white/5 border border-white/10">
+              <p className="text-[11px] font-semibold text-sky-200">ระบบเฝ้าระวังเชิงรุก</p>
+              <p className="text-[10px] text-slate-400 mt-0.5">อ.หนองหาน จ.อุดรธานี (12 ตำบล)</p>
+            </div>
             <button
               type="button"
               onClick={handleLogout}
-              className="flex items-center gap-3 px-4 py-3 rounded-xl text-rose-600 hover:bg-rose-50 transition-all font-semibold text-sm w-full text-left"
+              className="flex items-center gap-3 px-4 py-3 rounded-2xl text-rose-300 hover:bg-rose-500/15 hover:text-rose-200 transition-all font-semibold text-sm w-full text-left"
             >
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
@@ -258,10 +271,16 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       {/* Main Content */}
       <main className="flex-1 p-3.5 sm:p-6 md:p-8 overflow-y-auto w-full flex flex-col">
         <div className="w-full flex-grow max-w-7xl mx-auto">{children}</div>
-        <footer className="w-full pt-8 pb-4 mt-auto max-w-7xl mx-auto text-center">
-          <p className="text-[11px] text-slate-500">
-            พัฒนาโดย <span className="text-emerald-600 font-semibold">นายศุภชัย สุนารักษ์</span> · นักวิชาการสถิติ · กลุ่มงานสุขภาพดิจิทัล
-          </p>
+        <footer className="w-full pt-8 pb-4 mt-auto max-w-7xl mx-auto">
+          <div className="bg-white/80 backdrop-blur-md border border-slate-200/80 rounded-2xl px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500 shadow-sm">
+            <div className="flex items-center gap-2 font-semibold text-slate-700">
+              <span className="w-2 h-2 rounded-full bg-emerald-500" />
+              <span>SOS Score 3 สี · โรงพยาบาลหนองหาน</span>
+            </div>
+            <div>
+              พัฒนาโดย <span className="text-sky-700 font-bold">นายศุภชัย สุนารักษ์</span> · นักวิชาการสถิติ · กลุ่มงานสุขภาพดิจิทัล
+            </div>
+          </div>
         </footer>
       </main>
     </div>
