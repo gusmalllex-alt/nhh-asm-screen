@@ -185,6 +185,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const navItems = [
     { name: 'แดชบอร์ด', path: '/admin', icon: 'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6' },
     { name: 'ข้อมูลทั้งหมด', path: '/admin/data', icon: 'M4 6h16M4 10h16M4 14h16M4 18h16' },
+    { name: 'แผนที่ 3D เชิงพื้นที่', path: '/admin/3d', icon: 'M21 7.5l-9-5.25L3 7.5m18 0l-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9' },
   ];
 
   return (
