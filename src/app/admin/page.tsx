@@ -1,8 +1,24 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { fetchGoogleSheetData } from '@/utils/googleSheets';
-import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RechartsTooltip, Legend, AreaChart, Area, XAxis, YAxis, CartesianGrid, BarChart, Bar, LabelList } from 'recharts';
+import {
+  PieChart,
+  Pie,
+  Cell,
+  ResponsiveContainer,
+  Tooltip as RechartsTooltip,
+  Legend,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  BarChart,
+  Bar,
+  LabelList,
+} from 'recharts';
 import MapDashboard from '@/components/MapDashboard';
 
 interface DataRow {
@@ -21,136 +37,295 @@ interface DataRow {
   createdAt: string;
 }
 
+const RED_FLAG_KEYWORDS = [
+  { key: 'หอบเหนื่อย', label: 'หอบเหนื่อย / หายใจลำบาก', severity: 'red' as const },
+  { key: 'ซึม', label: 'ซึม / ไม่รู้สึกตัว / หมดสติ / เพ้อ', severity: 'red' as const },
+  { key: 'ความดันโลหิตต่ำ', label: 'ความดันโลหิตต่ำ < 90', severity: 'red' as const },
+  { key: 'หนาวสั่น', label: 'หนาวสั่น', severity: 'yellow' as const },
+  { key: 'อายุ > 60', label: 'อายุ > 60 ปี', severity: 'yellow' as const },
+  { key: 'โรคประจำตัว', label: 'มีโรคประจำตัว (เบาหวาน/ความดัน/ไต)', severity: 'yellow' as const },
+];
+
+function formatPhone(phone?: string): string {
+  if (!phone) return '';
+  let p = String(phone).trim();
+  if (p.startsWith("'")) p = p.substring(1);
+  if (p.length === 9 && !p.startsWith('0')) return `0${p}`;
+  return p;
+}
+
+function getDateStr(d: Date): string {
+  return d.toISOString().split('T')[0];
+}
+
 export default function AdminDashboard() {
   const [data, setData] = useState<DataRow[]>([]);
   const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    async function loadData() {
-      const rows = await fetchGoogleSheetData();
-      setData(rows);
-      setLoading(false);
-    }
-    loadData();
-  }, []);
-
+  const [refreshing, setRefreshing] = useState(false);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
-  const filteredData = React.useMemo(() => {
-    return data.filter(item => {
+  const loadData = async (isRefresh = false) => {
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
+    const rows = await fetchGoogleSheetData();
+    setData(Array.isArray(rows) ? rows : []);
+    setLoading(false);
+    setRefreshing(false);
+  };
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const applyDatePreset = (preset: 'all' | '7d' | '30d' | 'month') => {
+    const today = new Date();
+    if (preset === 'all') {
+      setStartDate('');
+      setEndDate('');
+      return;
+    }
+    setEndDate(getDateStr(today));
+    if (preset === '7d') {
+      const d = new Date(today);
+      d.setDate(d.getDate() - 6);
+      setStartDate(getDateStr(d));
+    } else if (preset === '30d') {
+      const d = new Date(today);
+      d.setDate(d.getDate() - 29);
+      setStartDate(getDateStr(d));
+    } else if (preset === 'month') {
+      const d = new Date(today.getFullYear(), today.getMonth(), 1);
+      setStartDate(getDateStr(d));
+    }
+  };
+
+  const filteredData = useMemo(() => {
+    return data.filter((item) => {
       let matchDate = true;
       if (startDate && item.assessDate) {
         matchDate = matchDate && new Date(item.assessDate) >= new Date(startDate);
       }
       if (endDate && item.assessDate) {
-        // Adding 'T23:59:59.999Z' to include the entire end date if it matches string logic,
-        // but new Date(endDate) assumes start of day. Let's do it simply.
-        matchDate = matchDate && new Date(item.assessDate) <= new Date(endDate + 'T23:59:59.999Z');
+        matchDate =
+          matchDate && new Date(item.assessDate) <= new Date(`${endDate}T23:59:59.999Z`);
       }
       return matchDate;
     });
   }, [data, startDate, endDate]);
 
+  // Trend comparison: last 7 days vs previous 7 days (from full dataset)
+  const trendStats = useMemo(() => {
+    const now = new Date();
+    const todayStr = getDateStr(now);
+    const d7 = new Date(now);
+    d7.setDate(d7.getDate() - 6);
+    const d14 = new Date(now);
+    d14.setDate(d14.getDate() - 13);
+
+    let todayCount = 0;
+    let last7Total = 0;
+    let prev7Total = 0;
+    let last7HighRisk = 0;
+    let prev7HighRisk = 0;
+
+    data.forEach((item) => {
+      const datePart = item.assessDate ? item.assessDate.split('T')[0] : '';
+      if (!datePart) return;
+      const dt = new Date(datePart);
+      const isHighRisk =
+        item.levelLabel?.includes('พบแพทย์') || item.levelLabel?.includes('เฝ้าระวัง');
+
+      if (datePart === todayStr) todayCount += 1;
+      if (dt >= d7 && dt <= now) {
+        last7Total += 1;
+        if (isHighRisk) last7HighRisk += 1;
+      } else if (dt >= d14 && dt < d7) {
+        prev7Total += 1;
+        if (isHighRisk) prev7HighRisk += 1;
+      }
+    });
+
+    const calcPctChange = (curr: number, prev: number) => {
+      if (prev === 0) return curr > 0 ? 100 : 0;
+      return Math.round(((curr - prev) / prev) * 100);
+    };
+
+    return {
+      todayCount,
+      last7Total,
+      prev7Total,
+      totalChangePct: calcPctChange(last7Total, prev7Total),
+      last7HighRisk,
+      prev7HighRisk,
+      riskChangePct: calcPctChange(last7HighRisk, prev7HighRisk),
+    };
+  }, [data]);
+
+  const analytics = useMemo(() => {
+    const total = filteredData.length;
+    const greenCount = filteredData.filter((d) => d.levelLabel?.includes('ปกติ')).length;
+    const yellowCount = filteredData.filter((d) => d.levelLabel?.includes('เฝ้าระวัง')).length;
+    const redCount = filteredData.filter((d) => d.levelLabel?.includes('พบแพทย์')).length;
+
+    const greenPct = total ? Math.round((greenCount / total) * 100) : 0;
+    const yellowPct = total ? Math.round((yellowCount / total) * 100) : 0;
+    const redPct = total ? Math.round((redCount / total) * 100) : 0;
+    const highRiskPct = total ? Math.round(((redCount + yellowCount) / total) * 100) : 0;
+
+    const avgScore = total
+      ? (filteredData.reduce((sum, d) => sum + (Number(d.score) || 0), 0) / total).toFixed(1)
+      : '0.0';
+
+    // Urgent Triage Queue: Red cases + Yellow with score >= 3, sorted by severity & date desc
+    const urgentPatients = filteredData
+      .filter((d) => d.levelLabel?.includes('พบแพทย์') || (Number(d.score) || 0) >= 3)
+      .sort((a, b) => {
+        const scoreDiff = (Number(b.score) || 0) - (Number(a.score) || 0);
+        if (scoreDiff !== 0) return scoreDiff;
+        return String(b.assessDate || '').localeCompare(String(a.assessDate || ''));
+      })
+      .slice(0, 8);
+
+    // Red-Flag & Risk Factor breakdown
+    const redFlagCounts = RED_FLAG_KEYWORDS.map((rf) => {
+      const count = filteredData.filter((d) => d.selectedItems?.includes(rf.key)).length;
+      const pct = total ? Math.round((count / total) * 100) : 0;
+      return { ...rf, count, pct };
+    }).sort((a, b) => b.count - a.count);
+
+    // Area (Sub-district) Analysis Data
+    const areaMap = filteredData.reduce(
+      (acc, curr) => {
+        const area = curr.subDistrict || 'ไม่ระบุ';
+        if (!acc[area]) {
+          acc[area] = { name: area, ปกติ: 0, เฝ้าระวัง: 0, พบแพทย์: 0, total: 0 };
+        }
+        acc[area].total += 1;
+        if (curr.levelLabel?.includes('ปกติ')) acc[area].ปกติ += 1;
+        else if (curr.levelLabel?.includes('เฝ้าระวัง')) acc[area].เฝ้าระวัง += 1;
+        else if (curr.levelLabel?.includes('พบแพทย์')) acc[area].พบแพทย์ += 1;
+        return acc;
+      },
+      {} as Record<string, { name: string; ปกติ: number; เฝ้าระวัง: number; พบแพทย์: number; total: number }>
+    );
+
+    const areaData = Object.values(areaMap).sort((a, b) => b.total - a.total);
+
+    // Area Hotspot Ranking: sort by red cases, then high-risk %
+    const areaHotspots = Object.values(areaMap)
+      .map((a) => ({
+        ...a,
+        highRisk: a.พบแพทย์ + a.เฝ้าระวัง,
+        riskRate: a.total > 0 ? Math.round(((a.พบแพทย์ + a.เฝ้าระวัง) / a.total) * 100) : 0,
+      }))
+      .sort((a, b) => b.พบแพทย์ - a.พบแพทย์ || b.highRisk - a.highRisk)
+      .slice(0, 5);
+
+    // Pie Data
+    const pieData = [
+      { name: 'ปกติ', value: greenCount, color: '#10b981' },
+      { name: 'เฝ้าระวัง', value: yellowCount, color: '#f59e0b' },
+      { name: 'ส่งพบแพทย์', value: redCount, color: '#f43f5e' },
+    ].filter((item) => item.value > 0);
+
+    // Daily Trend Data (14 days)
+    const dailyMap = filteredData.reduce(
+      (acc, curr) => {
+        const date = curr.assessDate ? curr.assessDate.split('T')[0] : 'Unknown';
+        if (date === 'Unknown') return acc;
+        if (!acc[date]) {
+          acc[date] = { date, ปกติ: 0, เฝ้าระวัง: 0, พบแพทย์: 0, total: 0 };
+        }
+        acc[date].total += 1;
+        if (curr.levelLabel?.includes('ปกติ')) acc[date].ปกติ += 1;
+        else if (curr.levelLabel?.includes('เฝ้าระวัง')) acc[date].เฝ้าระวัง += 1;
+        else if (curr.levelLabel?.includes('พบแพทย์')) acc[date].พบแพทย์ += 1;
+        return acc;
+      },
+      {} as Record<string, { date: string; ปกติ: number; เฝ้าระวัง: number; พบแพทย์: number; total: number }>
+    );
+
+    const dailyData = Object.values(dailyMap)
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .slice(-14)
+      .map((d) => ({
+        ...d,
+        dateShort: d.date.split('-').slice(1).join('/'),
+      }));
+
+    // Top Symptoms
+    const symptomsMap = filteredData.reduce((acc, curr) => {
+      if (curr.selectedItems && curr.selectedItems !== 'ไม่มีอาการ') {
+        const items = curr.selectedItems
+          .split(',')
+          .map((i) => i.trim())
+          .filter((i) => i !== 'ไม่มีอาการ' && i !== '');
+        items.forEach((item) => {
+          acc[item] = (acc[item] || 0) + 1;
+        });
+      }
+      return acc;
+    }, {} as Record<string, number>);
+
+    const topSymptoms = Object.entries(symptomsMap)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10)
+      .map(([name, count]) => ({ name, count }));
+
+    // Score Distribution
+    const scoreMap = filteredData.reduce((acc, curr) => {
+      const score = Number(curr.score) || 0;
+      acc[score] = (acc[score] || 0) + 1;
+      return acc;
+    }, {} as Record<number, number>);
+
+    const scoreDistribution = Object.entries(scoreMap)
+      .sort((a, b) => Number(a[0]) - Number(b[0]))
+      .map(([score, count]) => ({ score: `${score} คะแนน`, count }));
+
+    return {
+      total,
+      greenCount,
+      yellowCount,
+      redCount,
+      greenPct,
+      yellowPct,
+      redPct,
+      highRiskPct,
+      avgScore,
+      urgentPatients,
+      redFlagCounts,
+      areaData,
+      areaHotspots,
+      pieData,
+      dailyData,
+      topSymptoms,
+      scoreDistribution,
+    };
+  }, [filteredData]);
+
   if (loading) {
-    return <div className="flex justify-center items-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div></div>;
+    return (
+      <div className="flex flex-col justify-center items-center h-72 gap-3">
+        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-sky-600" />
+        <p className="text-sm text-slate-500 font-medium">กำลังโหลดข้อมูลสถิติ...</p>
+      </div>
+    );
   }
 
-  // Calculate stats
-  const total = filteredData.length;
-  const greenCount = filteredData.filter(d => d.levelLabel.includes('ปกติ')).length;
-  const yellowCount = filteredData.filter(d => d.levelLabel.includes('เฝ้าระวัง')).length;
-  const redCount = filteredData.filter(d => d.levelLabel.includes('พบแพทย์')).length;
-
-  const greenPct = total ? Math.round((greenCount / total) * 100) : 0;
-  const yellowPct = total ? Math.round((yellowCount / total) * 100) : 0;
-  const redPct = total ? Math.round((redCount / total) * 100) : 0;
-
-  // Pie Chart Data
-  const pieData = [
-    { name: 'ปกติ', value: greenCount, color: '#10b981' },
-    { name: 'เฝ้าระวัง', value: yellowCount, color: '#f59e0b' },
-    { name: 'ส่งพบแพทย์', value: redCount, color: '#f43f5e' },
-  ].filter(item => item.value > 0);
-
-  // Daily Trend Data
-  const dailyDataMap = filteredData.reduce((acc, curr) => {
-    const date = curr.assessDate ? curr.assessDate.split('T')[0] : 'Unknown';
-    if (!acc[date]) {
-      acc[date] = { date, ปกติ: 0, เฝ้าระวัง: 0, พบแพทย์: 0, total: 0 };
-    }
-    acc[date].total += 1;
-    if (curr.levelLabel.includes('ปกติ')) acc[date].ปกติ += 1;
-    else if (curr.levelLabel.includes('เฝ้าระวัง')) acc[date].เฝ้าระวัง += 1;
-    else if (curr.levelLabel.includes('พบแพทย์')) acc[date].พบแพทย์ += 1;
-    return acc;
-  }, {} as Record<string, any>);
-
-  // Sort and take last 14 days
-  const dailyData = Object.values(dailyDataMap)
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .slice(-14)
-    .map(d => ({
-      ...d,
-      dateShort: d.date.split('-').slice(1).join('/') // e.g., '06/23'
-    }));
-
-  // Top Symptoms Data
-  const symptomsMap = filteredData.reduce((acc, curr) => {
-    if (curr.selectedItems && curr.selectedItems !== 'ไม่มีอาการ') {
-      const items = curr.selectedItems.split(',').map(i => i.trim()).filter(i => i !== 'ไม่มีอาการ' && i !== '');
-      items.forEach(item => {
-        acc[item] = (acc[item] || 0) + 1;
-      });
-    }
-    return acc;
-  }, {} as Record<string, number>);
-
-  const topSymptoms = Object.entries(symptomsMap)
-    .sort((a, b) => b[1] - a[1]) // sort descending
-    .slice(0, 10) // Top 10
-    .map(([name, count]) => ({ name, count }));
-
-  // Score Distribution Data
-  const scoreMap = filteredData.reduce((acc, curr) => {
-    const score = curr.score || 0;
-    acc[score] = (acc[score] || 0) + 1;
-    return acc;
-  }, {} as Record<number, number>);
-
-  const scoreDistribution = Object.entries(scoreMap)
-    .sort((a, b) => Number(a[0]) - Number(b[0]))
-    .map(([score, count]) => ({
-      score: `${score} คะแนน`,
-      count
-    }));
-
-  // Area (Sub-district) Analysis Data
-  const areaDataMap = filteredData.reduce((acc, curr) => {
-    const area = curr.subDistrict || 'ไม่ระบุ';
-    if (!acc[area]) {
-      acc[area] = { name: area, ปกติ: 0, เฝ้าระวัง: 0, พบแพทย์: 0, total: 0 };
-    }
-    acc[area].total += 1;
-    if (curr.levelLabel.includes('ปกติ')) acc[area].ปกติ += 1;
-    else if (curr.levelLabel.includes('เฝ้าระวัง')) acc[area].เฝ้าระวัง += 1;
-    else if (curr.levelLabel.includes('พบแพทย์')) acc[area].พบแพทย์ += 1;
-    return acc;
-  }, {} as Record<string, any>);
-
-  const areaData = Object.values(areaDataMap)
-    .sort((a, b) => b.total - a.total); // Sort by total cases descending
-
-  const CustomTooltip = ({ active, payload, label }: any) => {
+  const CustomTooltip = ({ active, payload, label }: { active?: boolean; payload?: Array<{ color?: string; name?: string; value?: number }>; label?: string }) => {
     if (active && payload && payload.length) {
       return (
-        <div className="bg-white/90 backdrop-blur-sm p-3 border border-gray-100 shadow-xl rounded-xl">
-          <p className="font-bold text-gray-800 mb-2">{label}</p>
-          {payload.map((entry: any, index: number) => (
-            <div key={index} className="flex items-center gap-2 text-sm font-medium">
-              <div className="w-3 h-3 rounded-full" style={{ backgroundColor: entry.color }}></div>
-              <span className="text-gray-600">{entry.name}:</span>
-              <span style={{ color: entry.color }}>{entry.value}</span>
+        <div className="bg-white/95 backdrop-blur-sm p-3 border border-slate-200 shadow-xl rounded-xl text-xs sm:text-sm">
+          <p className="font-bold text-slate-800 mb-1.5">{label}</p>
+          {payload.map((entry, index) => (
+            <div key={index} className="flex items-center gap-2 font-medium">
+              <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: entry.color }} />
+              <span className="text-slate-600">{entry.name}:</span>
+              <span className="font-bold" style={{ color: entry.color }}>
+                {entry.value}
+              </span>
             </div>
           ))}
         </div>
@@ -160,157 +335,377 @@ export default function AdminDashboard() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-800">ภาพรวมสถิติ (Dashboard)</h1>
-          <p className="text-gray-500 text-sm mt-1">แสดงข้อมูลการคัดกรองสุขภาพและสถิติที่สำคัญ</p>
+    <div className="space-y-5">
+      {/* Header & Date Controls */}
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
+              ภาพรวมสถิติ &amp; วิเคราะห์ความเสี่ยง (Dashboard)
+            </h1>
+            <p className="text-slate-500 text-xs sm:text-sm mt-0.5">
+              ติดตามแนวโน้ม พื้นที่เสี่ยง และคิวผู้ป่วยเร่งด่วนสำหรับแพทย์และ อสม.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => loadData(true)}
+            disabled={refreshing}
+            className="inline-flex items-center gap-2 px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 active:scale-95 transition-all shadow-sm"
+          >
+            <svg className={`w-4 h-4 ${refreshing ? 'animate-spin text-sky-600' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+            {refreshing ? 'กำลังอัปเดต...' : 'รีเฟรช'}
+          </button>
         </div>
-        
-        {/* Date Filter */}
-        <div className="flex flex-wrap items-center gap-2 bg-white p-2.5 rounded-xl border border-gray-200 shadow-sm">
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-medium text-gray-600 whitespace-nowrap">ตั้งแต่วันที่:</span>
-            <input 
-              type="date" 
-              className="px-3 py-1.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all bg-gray-50"
+
+        {/* Presets + Date Picker */}
+        <div className="bg-white p-3 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs font-semibold text-slate-400 mr-1">ช่วงเวลา:</span>
+            {[
+              { id: 'all', label: 'ทั้งหมด' },
+              { id: '7d', label: '7 วันล่าสุด' },
+              { id: '30d', label: '30 วันล่าสุด' },
+              { id: 'month', label: 'เดือนนี้' },
+            ].map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => applyDatePreset(p.id as 'all' | '7d' | '30d' | 'month')}
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-sky-50 hover:text-sky-700 text-slate-700 transition-colors"
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="date"
+              aria-label="ตั้งแต่วันที่"
+              className="px-3 py-1.5 border border-slate-200 rounded-xl text-xs sm:text-sm bg-slate-50 outline-none focus:border-sky-500"
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
             />
-          </div>
-          <span className="text-gray-300 hidden sm:inline">-</span>
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-medium text-gray-600 whitespace-nowrap">ถึงวันที่:</span>
-            <input 
-              type="date" 
-              className="px-3 py-1.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all bg-gray-50"
+            <span className="text-slate-400 text-xs">ถึง</span>
+            <input
+              type="date"
+              aria-label="ถึงวันที่"
+              className="px-3 py-1.5 border border-slate-200 rounded-xl text-xs sm:text-sm bg-slate-50 outline-none focus:border-sky-500"
               value={endDate}
               onChange={(e) => setEndDate(e.target.value)}
             />
+            {(startDate || endDate) && (
+              <button
+                type="button"
+                onClick={() => applyDatePreset('all')}
+                className="px-2.5 py-1.5 bg-rose-50 text-rose-600 rounded-xl text-xs font-semibold"
+              >
+                ล้าง
+              </button>
+            )}
           </div>
-          {(startDate || endDate) && (
-            <button 
-              onClick={() => { setStartDate(''); setEndDate(''); }}
-              className="px-3 py-1.5 bg-red-50 text-red-600 hover:bg-red-100 rounded-lg text-sm font-medium transition-colors"
-            >
-              ล้าง
-            </button>
-          )}
         </div>
       </div>
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-        <div className="bg-gradient-to-br from-blue-500 to-indigo-600 rounded-[24px] p-6 text-white shadow-xl shadow-blue-500/20 relative overflow-hidden group border border-blue-400/20">
-          <div className="absolute -right-4 -top-4 opacity-10 group-hover:scale-110 transition-transform duration-700">
-            <svg className="w-28 h-28" fill="currentColor" viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+      {/* Primary KPI Grid (Mobile 2 cols, Desktop 6 cols) */}
+      <div className="grid grid-cols-2 lg:grid-cols-6 gap-3 sm:gap-4">
+        <div className="bg-gradient-to-br from-sky-600 to-blue-700 rounded-2xl p-4 text-white shadow-md shadow-sky-600/15">
+          <p className="text-sky-100 text-xs font-medium mb-1">คัดกรองทั้งหมด</p>
+          <div className="flex items-baseline gap-1">
+            <span className="text-2xl sm:text-3xl font-extrabold">{analytics.total}</span>
+            <span className="text-xs text-sky-100">ราย</span>
           </div>
-          <p className="text-blue-100 font-medium text-sm mb-2 relative z-10 tracking-wide">จำนวนทั้งหมด</p>
-          <div className="flex items-baseline gap-1.5 relative z-10">
-            <h3 className="text-4xl font-extrabold tracking-tight">{total}</h3>
-            <span className="text-blue-200 text-sm font-medium">คน</span>
-          </div>
+          <p className="text-[11px] text-sky-100/90 mt-1.5">วันนี้ +{trendStats.todayCount} ราย</p>
         </div>
 
-        <div className="bg-gradient-to-br from-emerald-400 to-teal-500 rounded-[24px] p-6 text-white shadow-xl shadow-emerald-500/20 relative overflow-hidden group border border-emerald-400/20">
-          <div className="absolute -right-4 -top-4 opacity-10 group-hover:scale-110 transition-transform duration-700">
-            <svg className="w-28 h-28" fill="currentColor" viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>
+        <div className="bg-gradient-to-br from-emerald-500 to-teal-600 rounded-2xl p-4 text-white shadow-md shadow-emerald-600/15">
+          <p className="text-emerald-50 text-xs font-medium mb-1">ปกติ (เขียว)</p>
+          <div className="flex items-baseline gap-1">
+            <span className="text-2xl sm:text-3xl font-extrabold">{analytics.greenCount}</span>
+            <span className="text-xs text-emerald-100">({analytics.greenPct}%)</span>
           </div>
-          <p className="text-emerald-50 font-medium text-sm mb-2 relative z-10 tracking-wide">ระดับปกติ</p>
-          <div className="flex items-baseline gap-1.5 relative z-10">
-            <h3 className="text-4xl font-extrabold tracking-tight">{greenCount}</h3>
-            <span className="text-emerald-100 text-sm font-medium">คน ({greenPct}%)</span>
-          </div>
+          <p className="text-[11px] text-emerald-50/90 mt-1.5">ดูแลตัวเองที่บ้าน</p>
         </div>
 
-        <div className="bg-gradient-to-br from-amber-400 to-orange-500 rounded-[24px] p-6 text-white shadow-xl shadow-amber-500/20 relative overflow-hidden group border border-amber-400/20">
-          <div className="absolute -right-4 -top-4 opacity-10 group-hover:scale-110 transition-transform duration-700">
-            <svg className="w-28 h-28" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>
+        <div className="bg-gradient-to-br from-amber-400 to-orange-500 rounded-2xl p-4 text-white shadow-md shadow-amber-500/15">
+          <p className="text-amber-50 text-xs font-medium mb-1">เฝ้าระวัง (เหลือง)</p>
+          <div className="flex items-baseline gap-1">
+            <span className="text-2xl sm:text-3xl font-extrabold">{analytics.yellowCount}</span>
+            <span className="text-xs text-amber-100">({analytics.yellowPct}%)</span>
           </div>
-          <p className="text-amber-50 font-medium text-sm mb-2 relative z-10 tracking-wide">เฝ้าระวัง</p>
-          <div className="flex items-baseline gap-1.5 relative z-10">
-            <h3 className="text-4xl font-extrabold tracking-tight">{yellowCount}</h3>
-            <span className="text-amber-100 text-sm font-medium">คน ({yellowPct}%)</span>
-          </div>
+          <p className="text-[11px] text-amber-50/90 mt-1.5">ติดตามใกล้ชิด 24 ชม.</p>
         </div>
 
-        <div className="bg-gradient-to-br from-rose-400 to-red-500 rounded-[24px] p-6 text-white shadow-xl shadow-rose-500/20 relative overflow-hidden group border border-rose-400/20">
-          <div className="absolute -right-4 -top-4 opacity-10 group-hover:scale-110 transition-transform duration-700">
-            <svg className="w-28 h-28" fill="currentColor" viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-1.99.9-1.99 2L3 19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-1 11h-4v4h-4v-4H6v-4h4V6h4v4h4v4z"/></svg>
+        <div className="bg-gradient-to-br from-rose-500 to-red-600 rounded-2xl p-4 text-white shadow-md shadow-rose-600/20">
+          <p className="text-rose-50 text-xs font-medium mb-1">ส่งพบแพทย์ (แดง)</p>
+          <div className="flex items-baseline gap-1">
+            <span className="text-2xl sm:text-3xl font-extrabold">{analytics.redCount}</span>
+            <span className="text-xs text-rose-100">({analytics.redPct}%)</span>
           </div>
-          <p className="text-rose-50 font-medium text-sm mb-2 relative z-10 tracking-wide">ส่งพบแพทย์</p>
-          <div className="flex items-baseline gap-1.5 relative z-10">
-            <h3 className="text-4xl font-extrabold tracking-tight">{redCount}</h3>
-            <span className="text-rose-100 text-sm font-medium">คน ({redPct}%)</span>
+          <p className="text-[11px] text-rose-50/90 mt-1.5">ต้องประเมินเร่งด่วน</p>
+        </div>
+
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm">
+          <p className="text-slate-500 text-xs font-semibold mb-1">ค่าเฉลี่ย SOS Score</p>
+          <div className="flex items-baseline gap-1">
+            <span className="text-2xl sm:text-3xl font-extrabold text-slate-900">{analytics.avgScore}</span>
+            <span className="text-xs text-slate-500">คะแนน</span>
+          </div>
+          <p className="text-[11px] text-slate-500 mt-1.5">
+            กลุ่มเสี่ยงรวม <span className="font-bold text-rose-600">{analytics.highRiskPct}%</span>
+          </p>
+        </div>
+
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm">
+          <p className="text-slate-500 text-xs font-semibold mb-1">แนวโน้ม 7 วันล่าสุด</p>
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-2xl sm:text-3xl font-extrabold text-slate-900">{trendStats.last7Total}</span>
+            <span
+              className={`text-xs font-bold px-1.5 py-0.5 rounded-full ${
+                trendStats.totalChangePct > 0
+                  ? 'bg-sky-50 text-sky-700'
+                  : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              {trendStats.totalChangePct > 0 ? `+${trendStats.totalChangePct}%` : `${trendStats.totalChangePct}%`}
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-500 mt-1.5">
+            เคสเสี่ยงสูง:{' '}
+            <span className={`font-bold ${trendStats.riskChangePct > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+              {trendStats.last7HighRisk} ราย ({trendStats.riskChangePct > 0 ? `+${trendStats.riskChangePct}%` : `${trendStats.riskChangePct}%`})
+            </span>
+          </p>
+        </div>
+      </div>
+
+      {/* Clinical Triage Queue + Red-Flag Symptoms */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        {/* Urgent Triage Queue for Doctors/Nurses */}
+        <div className="lg:col-span-2 bg-white rounded-3xl p-4 sm:p-6 border border-rose-200/70 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div className="flex items-center gap-2.5">
+              <span className="w-8 h-8 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                </svg>
+              </span>
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-slate-900">
+                  รายชื่อผู้ป่วยเร่งด่วนสำหรับแพทย์ติดตาม
+                </h2>
+                <p className="text-xs text-slate-500">
+                  เรียงตามคะแนน SOS สูงสุด (ระดับแดง และเหลือง ≥ 3 คะแนน)
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/admin/data"
+              className="text-xs font-semibold text-sky-600 hover:text-sky-700 bg-sky-50 px-3 py-1.5 rounded-xl"
+            >
+              ดูทั้งหมด &rarr;
+            </Link>
+          </div>
+
+          {analytics.urgentPatients.length === 0 ? (
+            <div className="text-center py-10 bg-slate-50 rounded-2xl text-slate-400 text-sm">
+              ไม่พบผู้ป่วยระดับเร่งด่วนในช่วงเวลานี้
+            </div>
+          ) : (
+            <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
+              {analytics.urgentPatients.map((p) => {
+                const isRed = p.levelLabel?.includes('พบแพทย์');
+                const phone = formatPhone(p.phoneNumber);
+                return (
+                  <div
+                    key={p.id}
+                    className={`rounded-2xl p-3.5 border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                      isRed
+                        ? 'bg-rose-50/60 border-rose-200'
+                        : 'bg-amber-50/50 border-amber-200'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap mb-1">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                            isRed ? 'bg-rose-600 text-white' : 'bg-amber-500 text-white'
+                          }`}
+                        >
+                          {p.score} คะแนน · {isRed ? 'ส่งพบแพทย์' : 'เฝ้าระวังสูง'}
+                        </span>
+                        <span className="font-bold text-sm text-slate-900">
+                          {p.firstName} {p.lastName}
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          {p.assessDate ? p.assessDate.split('T')[0] : ''}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-700 line-clamp-2 mb-1">
+                        <span className="font-semibold">อาการ:</span> {p.selectedItems || '-'}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {p.subDistrict || 'ไม่ระบุตำบล'}
+                        {p.addressMoo ? ` หมู่ ${p.addressMoo}` : ''}
+                        {p.addressNo ? ` บ้านเลขที่ ${p.addressNo}` : ''}
+                      </p>
+                    </div>
+
+                    {phone ? (
+                      <a
+                        href={`tel:${phone}`}
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-sky-700 hover:bg-sky-50 shadow-sm shrink-0"
+                      >
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
+                        </svg>
+                        โทร {phone}
+                      </a>
+                    ) : (
+                      <span className="text-[11px] text-slate-400 shrink-0">ไม่มีเบอร์โทร</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Red-Flag & Area Hotspot Panel */}
+        <div className="space-y-5">
+          {/* Red-Flag Symptoms */}
+          <div className="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200/80 shadow-sm">
+            <h2 className="text-base font-bold text-slate-900 mb-3 flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
+              สัญญาณอันตราย &amp; ปัจจัยเสี่ยง
+            </h2>
+            <div className="space-y-3">
+              {analytics.redFlagCounts.map((rf) => (
+                <div key={rf.key}>
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="font-medium text-slate-700 truncate pr-2">{rf.label}</span>
+                    <span className="font-bold text-slate-900 shrink-0">
+                      {rf.count} คน ({rf.pct}%)
+                    </span>
+                  </div>
+                  <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${
+                        rf.severity === 'red' ? 'bg-rose-500' : 'bg-amber-400'
+                      }`}
+                      style={{ width: `${Math.min(100, rf.pct)}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Area Hotspot Ranking */}
+          <div className="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200/80 shadow-sm">
+            <h2 className="text-base font-bold text-slate-900 mb-3 flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-orange-500" />
+              พื้นที่แนวโน้มเสี่ยงสูง (Top 5)
+            </h2>
+            {analytics.areaHotspots.length === 0 ? (
+              <p className="text-xs text-slate-400 py-4 text-center">ไม่มีข้อมูลพื้นที่</p>
+            ) : (
+              <div className="space-y-2.5">
+                {analytics.areaHotspots.map((area, idx) => (
+                  <div
+                    key={area.name}
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-slate-50 border border-slate-100"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-6 h-6 rounded-lg bg-slate-200 text-slate-700 text-xs font-bold flex items-center justify-center shrink-0">
+                        {idx + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs sm:text-sm font-bold text-slate-800 truncate">
+                          {area.name}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          ทั้งหมด {area.total} · แดง {area.พบแพทย์} · เหลือง {area.เฝ้าระวัง}
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-1 rounded-xl text-[11px] font-bold shrink-0 ${
+                        area.riskRate >= 50
+                          ? 'bg-rose-100 text-rose-700'
+                          : area.riskRate >= 25
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-emerald-100 text-emerald-700'
+                      }`}
+                    >
+                      เสี่ยง {area.riskRate}%
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>
 
       {/* Charts Section */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Pie Chart */}
-        <div className="bg-white/80 backdrop-blur-xl p-6 rounded-[24px] shadow-sm hover:shadow-md transition-shadow border border-slate-200/60 flex flex-col">
-          <h2 className="text-lg font-bold text-gray-800 mb-6 flex items-center gap-2">
-            <svg className="w-5 h-5 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 3.055A9.001 9.001 0 1020.945 13H11V3.055z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20.488 9H15V3.512A9.025 9.025 0 0120.488 9z" /></svg>
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <div className="bg-white p-5 rounded-3xl shadow-sm border border-slate-200/80 flex flex-col">
+          <h2 className="text-base sm:text-lg font-bold text-slate-900 mb-4">
             สัดส่วนระดับความรุนแรง
           </h2>
-          <div className="h-[280px] w-full">
+          <div className="h-[260px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
-                  data={pieData}
+                  data={analytics.pieData}
                   cx="50%"
                   cy="50%"
-                  innerRadius={50}
-                  outerRadius={90}
-                  paddingAngle={5}
+                  innerRadius={48}
+                  outerRadius={82}
+                  paddingAngle={4}
                   dataKey="value"
                   stroke="none"
                   label={({ value, percent }) => `${value} (${((percent ?? 0) * 100).toFixed(0)}%)`}
-                  labelLine={true}
                 >
-                  {pieData.map((entry, index) => (
+                  {analytics.pieData.map((entry, index) => (
                     <Cell key={`cell-${index}`} fill={entry.color} />
                   ))}
                 </Pie>
                 <RechartsTooltip content={<CustomTooltip />} />
-                <Legend 
-                  verticalAlign="bottom" 
-                  height={36}
-                  iconType="circle"
-                  formatter={(value) => <span className="text-gray-700 font-medium">{value}</span>}
-                />
+                <Legend verticalAlign="bottom" height={32} iconType="circle" />
               </PieChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        {/* Area Chart */}
-        <div className="bg-white/80 backdrop-blur-xl p-6 rounded-[24px] shadow-sm hover:shadow-md transition-shadow border border-slate-200/60 flex flex-col lg:col-span-2">
-          <h2 className="text-lg font-bold text-gray-800 mb-6 flex items-center gap-2">
-            <svg className="w-5 h-5 text-indigo-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z" /></svg>
-            แนวโน้มการคัดกรอง (14 วันล่าสุด)
+        <div className="bg-white p-5 rounded-3xl shadow-sm border border-slate-200/80 flex flex-col lg:col-span-2">
+          <h2 className="text-base sm:text-lg font-bold text-slate-900 mb-4">
+            แนวโน้มการคัดกรองรายวัน (14 วันล่าสุด)
           </h2>
-          <div className="h-[280px] w-full">
+          <div className="h-[260px] w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={dailyData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+              <AreaChart data={analytics.dailyData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                 <defs>
                   <linearGradient id="colorGreen" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.3}/>
-                    <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
+                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
+                    <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
                   </linearGradient>
                   <linearGradient id="colorYellow" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.3}/>
-                    <stop offset="95%" stopColor="#f59e0b" stopOpacity={0}/>
+                    <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.35} />
+                    <stop offset="95%" stopColor="#f59e0b" stopOpacity={0} />
                   </linearGradient>
                   <linearGradient id="colorRed" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.3}/>
-                    <stop offset="95%" stopColor="#f43f5e" stopOpacity={0}/>
+                    <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.35} />
+                    <stop offset="95%" stopColor="#f43f5e" stopOpacity={0} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                <XAxis dataKey="dateShort" axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} dy={10} />
-                <YAxis axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
+                <XAxis dataKey="dateShort" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 11 }} />
+                <YAxis axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 11 }} />
                 <RechartsTooltip content={<CustomTooltip />} />
                 <Area type="monotone" dataKey="พบแพทย์" stackId="1" stroke="#f43f5e" fill="url(#colorRed)" strokeWidth={2} />
                 <Area type="monotone" dataKey="เฝ้าระวัง" stackId="1" stroke="#f59e0b" fill="url(#colorYellow)" strokeWidth={2} />
@@ -321,150 +716,100 @@ export default function AdminDashboard() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Top Symptoms Bar Chart */}
-        <div className="bg-white/80 backdrop-blur-xl p-6 rounded-[24px] shadow-sm hover:shadow-md transition-shadow border border-slate-200/60 flex flex-col">
-          <h2 className="text-lg font-bold text-gray-800 mb-6 flex items-center gap-2">
-            <svg className="w-5 h-5 text-fuchsia-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>
+      {/* Top Symptoms & Score Distribution */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="bg-white p-5 rounded-3xl shadow-sm border border-slate-200/80 flex flex-col">
+          <h2 className="text-base sm:text-lg font-bold text-slate-900 mb-4">
             10 อันดับอาการที่พบมากที่สุด
           </h2>
-          <div className="h-[420px] w-full">
-            {topSymptoms.length > 0 ? (
+          <div className="h-[360px] w-full">
+            {analytics.topSymptoms.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={topSymptoms} layout="vertical" margin={{ top: 0, right: 30, left: 0, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="colorFuchsia" x1="0" y1="0" x2="1" y2="0">
-                      <stop offset="0%" stopColor="#d946ef" stopOpacity={0.8}/>
-                      <stop offset="100%" stopColor="#c026d3" stopOpacity={1}/>
-                    </linearGradient>
-                  </defs>
+                <BarChart data={analytics.topSymptoms} layout="vertical" margin={{ top: 0, right: 36, left: 0, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} stroke="#f1f5f9" />
                   <XAxis type="number" hide />
-                  <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} tick={{fill: '#475569', fontSize: 13, fontWeight: 600}} width={280} />
-                  <RechartsTooltip cursor={{fill: '#f8fafc'}} content={<CustomTooltip />} />
-                  <Bar dataKey="count" name="จำนวน (คน)" fill="url(#colorFuchsia)" radius={[0, 8, 8, 0]} barSize={20}>
-                    <LabelList dataKey="count" position="right" fill="#64748b" fontSize={13} fontWeight={600} formatter={(value: any) => `${value} คน`} />
+                  <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} tick={{ fill: '#475569', fontSize: 11, fontWeight: 600 }} width={150} />
+                  <RechartsTooltip content={<CustomTooltip />} />
+                  <Bar dataKey="count" name="จำนวน (คน)" fill="#0284c7" radius={[0, 8, 8, 0]} barSize={18}>
+                    <LabelList dataKey="count" position="right" fill="#475569" fontSize={11} fontWeight={600} />
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
             ) : (
-              <div className="flex flex-col items-center justify-center h-full text-gray-400">
-                <svg className="w-12 h-12 mb-3 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" /></svg>
-                <p className="text-sm font-medium">ไม่พบข้อมูลอาการในช่วงเวลานี้</p>
+              <div className="flex items-center justify-center h-full text-slate-400 text-sm">
+                ไม่พบข้อมูลอาการในช่วงเวลานี้
               </div>
             )}
           </div>
         </div>
 
-        {/* Insight Card */}
-        <div className="bg-gradient-to-br from-indigo-500 to-purple-600 rounded-[24px] p-8 shadow-xl shadow-indigo-500/20 text-white flex flex-col justify-center relative overflow-hidden group border border-indigo-400/20">
-          <div className="absolute -right-10 -bottom-10 opacity-20 group-hover:scale-110 transition-transform duration-700">
-            <svg className="w-64 h-64" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>
-          </div>
-          <h2 className="text-2xl font-bold mb-4 relative z-10">การวิเคราะห์ข้อมูล</h2>
-          <p className="text-indigo-100 mb-6 relative z-10 text-lg leading-relaxed">
-            จากผู้เข้ารับการคัดกรองทั้งหมด <span className="font-extrabold text-white">{total}</span> คน มีผู้ที่มีระดับปกติ <span className="font-extrabold text-white">{greenPct}%</span> 
-            ในขณะที่มีผู้ที่ต้องส่งพบแพทย์จำนวน <span className="font-extrabold text-white">{redCount}</span> คน
-          </p>
-          {topSymptoms.length > 0 && (
-             <div className="bg-white/20 backdrop-blur-md rounded-xl p-4 border border-white/20 relative z-10">
-               <p className="text-sm font-medium text-indigo-50 mb-1">อาการที่ต้องเฝ้าระวังสูงสุด ณ ขณะนี้:</p>
-               <h3 className="text-xl font-bold text-white flex items-center gap-2">
-                 <svg className="w-6 h-6 text-yellow-300" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
-                 {topSymptoms[0]?.name} ({topSymptoms[0]?.count} คน)
-               </h3>
-             </div>
-          )}
-        </div>
-      </div>
-
-      {/* Score Distribution Chart */}
-      <div className="bg-white/80 backdrop-blur-xl p-6 rounded-[24px] shadow-sm hover:shadow-md transition-shadow border border-slate-200/60 flex flex-col mt-6">
-        <h2 className="text-lg font-bold text-gray-800 mb-6 flex items-center gap-2">
-          <svg className="w-5 h-5 text-teal-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 8v8m-4-5v5m-4-2v2m-2 4h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
-          การกระจายของคะแนนการประเมินสุขภาพ
-        </h2>
-        <div className="h-[300px] w-full">
-          {scoreDistribution.length > 0 ? (
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={scoreDistribution} margin={{ top: 20, right: 30, left: 0, bottom: 5 }}>
-                <defs>
-                  <linearGradient id="colorTeal" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#14b8a6" stopOpacity={1}/>
-                    <stop offset="100%" stopColor="#0d9488" stopOpacity={0.8}/>
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                <XAxis dataKey="score" axisLine={false} tickLine={false} tick={{fill: '#475569', fontSize: 13, fontWeight: 500}} dy={10} />
-                <YAxis axisLine={false} tickLine={false} tick={{fill: '#475569', fontSize: 13}} />
-                <RechartsTooltip cursor={{fill: '#f8fafc'}} content={<CustomTooltip />} />
-                <Bar dataKey="count" name="จำนวน (คน)" fill="url(#colorTeal)" radius={[8, 8, 0, 0]} barSize={40}>
-                  <LabelList dataKey="count" position="top" fill="#64748b" fontSize={13} fontWeight={600} formatter={(value: any) => `${value} คน`} />
-                  {
-                    scoreDistribution.map((entry, index) => {
-                      const scoreNum = parseInt(entry.score);
-                      let fillUrl = "url(#colorTeal)";
-                      if (scoreNum >= 3) fillUrl = "#f43f5e"; // red for high score
-                      else if (scoreNum >= 1) fillUrl = "#f59e0b"; // yellow for medium
-                      else fillUrl = "#10b981"; // green for zero
-                      return <Cell key={`cell-${index}`} fill={fillUrl} />;
-                    })
-                  }
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="flex flex-col items-center justify-center h-full text-gray-400">
-              <svg className="w-12 h-12 mb-3 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" /></svg>
-              <p className="text-sm font-medium">ไม่พบข้อมูลคะแนน</p>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Area Analysis Chart & Map */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
-        <div className="bg-white/80 backdrop-blur-xl p-6 rounded-[24px] shadow-sm hover:shadow-md transition-shadow border border-slate-200/60 flex flex-col">
-          <h2 className="text-lg font-bold text-gray-800 mb-6 flex items-center gap-2">
-            <svg className="w-5 h-5 text-orange-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" /></svg>
-            การวิเคราะห์พื้นที่ (จำนวนผู้ป่วยแยกตามตำบล)
+        <div className="bg-white p-5 rounded-3xl shadow-sm border border-slate-200/80 flex flex-col">
+          <h2 className="text-base sm:text-lg font-bold text-slate-900 mb-4">
+            การกระจายของคะแนน SOS Score
           </h2>
-          <div className="h-[400px] w-full">
-            {areaData.length > 0 ? (
+          <div className="h-[360px] w-full">
+            {analytics.scoreDistribution.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={areaData} layout="vertical" margin={{ top: 0, right: 30, left: 0, bottom: 0 }}>
+                <BarChart data={analytics.scoreDistribution} margin={{ top: 20, right: 16, left: -16, bottom: 5 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                  <XAxis dataKey="score" axisLine={false} tickLine={false} tick={{ fill: '#475569', fontSize: 11, fontWeight: 500 }} />
+                  <YAxis axisLine={false} tickLine={false} tick={{ fill: '#475569', fontSize: 11 }} />
+                  <RechartsTooltip content={<CustomTooltip />} />
+                  <Bar dataKey="count" name="จำนวน (คน)" radius={[8, 8, 0, 0]} barSize={32}>
+                    <LabelList dataKey="count" position="top" fill="#475569" fontSize={11} fontWeight={600} />
+                    {analytics.scoreDistribution.map((entry, index) => {
+                      const scoreNum = parseInt(entry.score, 10);
+                      let fill = '#10b981';
+                      if (scoreNum >= 4) fill = '#f43f5e';
+                      else if (scoreNum >= 2) fill = '#f59e0b';
+                      return <Cell key={`cell-${index}`} fill={fill} />;
+                    })}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="flex items-center justify-center h-full text-slate-400 text-sm">
+                ไม่พบข้อมูลคะแนน
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Area Bar Chart & Map */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="bg-white p-5 rounded-3xl shadow-sm border border-slate-200/80 flex flex-col">
+          <h2 className="text-base sm:text-lg font-bold text-slate-900 mb-4">
+            จำนวนผู้ป่วยแยกตามตำบล
+          </h2>
+          <div className="h-[380px] w-full">
+            {analytics.areaData.length > 0 ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={analytics.areaData} layout="vertical" margin={{ top: 0, right: 16, left: 0, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} stroke="#f1f5f9" />
-                  <XAxis type="number" tickLine={false} axisLine={false} tick={{fill: '#64748b', fontSize: 12}} />
-                  <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} tick={{fill: '#475569', fontSize: 13, fontWeight: 500}} width={120} />
-                  <RechartsTooltip cursor={{fill: '#f8fafc'}} content={<CustomTooltip />} />
-                  <Legend 
-                    verticalAlign="top" 
-                    height={36}
-                    iconType="circle"
-                    formatter={(value) => <span className="text-gray-700 font-medium">{value}</span>}
-                  />
-                  <Bar dataKey="ปกติ" stackId="a" fill="#10b981" barSize={24} />
+                  <XAxis type="number" tickLine={false} axisLine={false} tick={{ fill: '#64748b', fontSize: 11 }} />
+                  <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} tick={{ fill: '#475569', fontSize: 12, fontWeight: 500 }} width={105} />
+                  <RechartsTooltip content={<CustomTooltip />} />
+                  <Legend verticalAlign="top" height={32} iconType="circle" />
+                  <Bar dataKey="ปกติ" stackId="a" fill="#10b981" barSize={20} />
                   <Bar dataKey="เฝ้าระวัง" stackId="a" fill="#f59e0b" />
                   <Bar dataKey="พบแพทย์" stackId="a" fill="#f43f5e" radius={[0, 4, 4, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             ) : (
-              <div className="flex flex-col items-center justify-center h-full text-gray-400">
-                <svg className="w-12 h-12 mb-3 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 10h18M3 14h18m-9-4v8m-7 0h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
-                <p className="text-sm font-medium">ไม่พบข้อมูลพื้นที่</p>
+              <div className="flex items-center justify-center h-full text-slate-400 text-sm">
+                ไม่พบข้อมูลพื้นที่
               </div>
             )}
           </div>
         </div>
 
-        {/* Map Dashboard */}
-        <div className="bg-white rounded-[24px] overflow-hidden shadow-sm border border-gray-100 flex flex-col p-6">
-          <h2 className="text-lg font-bold text-gray-800 mb-6 flex items-center gap-2">
-            <svg className="w-5 h-5 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
+        <div className="bg-white p-5 rounded-3xl shadow-sm border border-slate-200/80 flex flex-col">
+          <h2 className="text-base sm:text-lg font-bold text-slate-900 mb-4">
             แผนที่การกระจายตัว (Map Dashboard)
           </h2>
-          <div className="flex-1 w-full relative min-h-[400px]">
-            <MapDashboard areaData={areaData} />
+          <div className="flex-1 w-full relative min-h-[380px]">
+            <MapDashboard areaData={analytics.areaData} />
           </div>
         </div>
       </div>
